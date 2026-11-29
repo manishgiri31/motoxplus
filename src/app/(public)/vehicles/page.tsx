@@ -1,59 +1,75 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { Bike, Zap, Truck, ArrowUpRight } from "lucide-react";
+import type { VehicleCategory } from "@prisma/client";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Bike,
+  Bus,
+  CarTaxiFront,
+  Container,
+  PackageOpen,
+  Truck,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 import { prisma } from "@/lib/prisma";
-import { VEHICLE_CATEGORIES } from "@/lib/vehicle-categories";
+import { VEHICLE_GROUPS, categoryByValue } from "@/lib/vehicle-categories";
 import { Eyebrow } from "@/components/ui/technical";
 
 export const metadata: Metadata = {
   title: "Select Your Vehicle",
-  description: "Choose your vehicle to instantly find compatible MotoXPlus spare parts.",
+  description:
+    "Spare parts for motorcycles, scooters, three-wheelers, trucks and buses. Choose your vehicle to see only the parts that fit.",
 };
 
-const CATEGORY_ICON = {
+const SEGMENT_ICON: Record<VehicleCategory, LucideIcon> = {
   MOTORCYCLE: Bike,
   SCOOTER: Bike,
-  ELECTRIC: Zap,
-  COMMERCIAL: Truck,
-} as const;
-
-// Category-tinted gradient used behind the line-art placeholder when a
-// category has no representative vehicle photo yet.
-const CATEGORY_TINT = {
-  MOTORCYCLE: "from-red-900/40 via-zinc-900 to-black",
-  SCOOTER: "from-zinc-700/40 via-zinc-900 to-black",
-  ELECTRIC: "from-emerald-900/40 via-zinc-900 to-black",
-  COMMERCIAL: "from-amber-900/40 via-zinc-900 to-black",
-} as const;
+  THREE_WHEELER_PASSENGER: CarTaxiFront,
+  THREE_WHEELER_CARGO: PackageOpen,
+  SMALL_COMMERCIAL: Truck,
+  LIGHT_TRUCK: Truck,
+  HEAVY_TRUCK: Container,
+  BUS: Bus,
+};
 
 export default async function VehiclesPage() {
-  const [counts, sampleVehicles, vehicleTypes] = await Promise.all([
-    prisma.vehicle.groupBy({
-      by: ["category"],
-      where: { isActive: true },
-      _count: { _all: true },
-    }),
-    prisma.vehicle.findMany({
-      where: { isActive: true, heroImage: { not: null } },
-      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      select: { category: true, heroImage: true, name: true },
-    }),
-    prisma.vehicleType.findMany({ where: { heroImage: { not: null } } }),
-  ]);
+  const [counts, electricCount, sampleVehicles, vehicleTypes] =
+    await Promise.all([
+      prisma.vehicle.groupBy({
+        by: ["category"],
+        where: { isActive: true },
+        _count: { _all: true },
+      }),
+      prisma.vehicle.count({
+        where: { isActive: true, powertrain: "ELECTRIC" },
+      }),
+      prisma.vehicle.findMany({
+        where: { isActive: true, heroImage: { not: null } },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        select: { category: true, heroImage: true, name: true },
+      }),
+      prisma.vehicleType.findMany({ where: { heroImage: { not: null } } }),
+    ]);
 
-  const countByCategory = Object.fromEntries(counts.map((c) => [c.category, c._count._all]));
-  const imageByCategory: Partial<Record<string, { heroImage: string; name: string }>> = {};
+  const countBySegment: Partial<Record<VehicleCategory, number>> =
+    Object.fromEntries(counts.map((c) => [c.category, c._count._all]));
+  const imageBySegment: Partial<
+    Record<VehicleCategory, { heroImage: string; name: string }>
+  > = {};
   for (const v of sampleVehicles) {
-    if (!imageByCategory[v.category] && v.heroImage) {
-      imageByCategory[v.category] = { heroImage: v.heroImage, name: v.name };
-    }
+    if (!imageBySegment[v.category] && v.heroImage)
+      imageBySegment[v.category] = { heroImage: v.heroImage, name: v.name };
   }
-  // A curated category-card image (set in admin) always wins over a sample vehicle's hero image.
+  // A curated segment-card image (set in admin) always wins over a sample vehicle's hero image.
   for (const t of vehicleTypes) {
-    if (t.heroImage) {
-      imageByCategory[t.category] = { heroImage: t.heroImage, name: imageByCategory[t.category]?.name ?? "" };
-    }
+    if (t.heroImage)
+      imageBySegment[t.category] = {
+        heroImage: t.heroImage,
+        name: imageBySegment[t.category]?.name ?? "",
+      };
   }
 
   return (
@@ -65,85 +81,187 @@ export default async function VehiclesPage() {
             Select your vehicle.
           </h1>
           <p className="text-[var(--muted)] mt-3 max-w-xl">
-            Choose your vehicle first — we&apos;ll show only the parts that fit. No more guessing compatibility.
+            Two-wheelers, three-wheelers and commercial vehicles. Choose yours
+            and we&apos;ll show only the parts that fit.
           </p>
+          <ElectricLink count={electricCount} />
         </div>
       </section>
 
-      <section className="py-16 px-4 md:px-8">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-6">
-          {VEHICLE_CATEGORIES.map((cat) => {
-            const Icon = CATEGORY_ICON[cat.value];
-            const count = countByCategory[cat.value] ?? 0;
-            const sample = imageByCategory[cat.value];
+      <div className="px-4 md:px-8 py-12 md:py-16">
+        <div className="max-w-7xl mx-auto space-y-14 md:space-y-20">
+          {VEHICLE_GROUPS.map((group) => {
+            const live = group.categories.filter(
+              (c) => (countBySegment[c] ?? 0) > 0,
+            );
+            const upcoming = group.categories.filter((c) => !countBySegment[c]);
+            const total = live.reduce(
+              (n, c) => n + (countBySegment[c] ?? 0),
+              0,
+            );
 
             return (
-              <Link
-                key={cat.slug}
-                href={`/vehicles/${cat.slug}`}
-                className="group relative overflow-hidden block h-[320px] md:h-[380px] border border-[var(--line)] transition-shadow duration-300"
+              <section
+                key={group.key}
+                id={group.key}
+                aria-labelledby={`${group.key}-title`}
+                className="scroll-mt-24"
               >
-                {/* Image or line-art placeholder */}
-                <div className="absolute inset-0">
-                  {sample ? (
-                    <Image
-                      src={sample.heroImage}
-                      alt={sample.name ? `${cat.label} — ${sample.name}` : cat.label}
-                      fill
-                      unoptimized
-                      className="object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-                      sizes="(min-width: 768px) 50vw, 100vw"
-                    />
-                  ) : (
-                    <div className={`absolute inset-0 bg-gradient-to-br ${CATEGORY_TINT[cat.value]}`}>
-                      <Icon
-                        size={220}
-                        strokeWidth={0.6}
-                        className="absolute -right-8 -bottom-8 text-white/[0.07] transition-transform duration-700 ease-out group-hover:scale-110 group-hover:-rotate-3"
+                <div className="flex items-baseline justify-between gap-4 border-b border-[var(--line)] pb-3 mb-6">
+                  <h2
+                    id={`${group.key}-title`}
+                    className="font-display text-xl md:text-2xl font-bold text-[var(--ink)] tracking-tight"
+                  >
+                    {group.label}
+                  </h2>
+                  <span className="text-xs text-[var(--muted)] tnum shrink-0">
+                    {total > 0
+                      ? `${total} model${total === 1 ? "" : "s"}`
+                      : "Coming soon"}
+                  </span>
+                </div>
+
+                {live.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-6">
+                    {live.map((value) => (
+                      <SegmentCard
+                        key={value}
+                        value={value}
+                        count={countBySegment[value] ?? 0}
+                        image={imageBySegment[value]}
                       />
-                    </div>
-                  )}
-                </div>
-
-                {/* Gradient overlay for legibility */}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/10" />
-                <div className="absolute inset-0 bg-gradient-to-br from-red-600/0 to-red-600/0 group-hover:from-red-600/15 group-hover:to-transparent transition-all duration-500" />
-
-                {/* Top row: icon chip + arrow */}
-                <div className="relative z-10 h-full flex flex-col justify-between p-7 md:p-8">
-                  <div className="flex items-center justify-between">
-                    <div className="w-12 h-12 flex items-center justify-center bg-white/10 backdrop-blur-md border border-white/15">
-                      <Icon size={22} className="text-white" />
-                    </div>
-                    <div className="w-11 h-11 rounded-full flex items-center justify-center bg-white/10 backdrop-blur-md border border-white/15 group-hover:bg-[var(--red)] group-hover:border-[var(--red)] transition-colors duration-300">
-                      <ArrowUpRight size={18} className="text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                    </div>
+                    ))}
                   </div>
+                )}
 
-                  <div>
-                    <h2 className="text-[clamp(28px,4vw,40px)] leading-[1.1] font-black text-white tracking-tight mb-2 drop-shadow-sm">
-                      {cat.label}
-                    </h2>
-                    <p className="text-white/70 text-sm mb-4 max-w-xs">{cat.tagline}</p>
-                    {count > 0 ? (
-                      <span className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 bg-white/10 backdrop-blur-md border border-white/20 text-white text-xs font-bold">
-                        {count} model{count === 1 ? "" : "s"} supported
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 bg-white/10 backdrop-blur-md border border-white/20 text-white/60 text-xs font-semibold">
-                        Coming soon
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Bottom accent sweep */}
-                <div className="absolute bottom-0 left-0 h-[3px] w-0 group-hover:w-full bg-gradient-to-r from-red-600 via-red-500 to-transparent transition-all duration-500" />
-              </Link>
+                {upcoming.length > 0 && (
+                  <ul
+                    className={`grid grid-cols-2 ${upcoming.length > 2 ? "lg:grid-cols-4" : ""} gap-px bg-[var(--line)] border border-[var(--line)] ${live.length > 0 ? "mt-4 md:mt-6" : ""}`}
+                  >
+                    {upcoming.map((value) => {
+                      const cat = categoryByValue(value)!;
+                      const Icon = SEGMENT_ICON[value];
+                      return (
+                        <li
+                          key={value}
+                          className="bg-[var(--card)] p-5 flex flex-col gap-4"
+                        >
+                          <Icon
+                            aria-hidden
+                            size={22}
+                            strokeWidth={1.5}
+                            className="text-[var(--muted)]"
+                          />
+                          <div>
+                            <p className="font-bold text-[var(--ink)] leading-snug">
+                              {cat.label}
+                            </p>
+                            <p className="text-xs text-[var(--muted)] mt-1">
+                              {cat.tagline}
+                            </p>
+                          </div>
+                          <p className="mt-auto text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                            Parts coming soon
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
             );
           })}
         </div>
-      </section>
+      </div>
     </div>
+  );
+}
+
+function ElectricLink({ count }: { count: number }) {
+  if (count === 0) {
+    return (
+      <p className="mt-6 inline-flex items-center gap-2 text-sm text-[var(--muted)]">
+        <Zap aria-hidden size={16} className="text-[var(--muted)]" />
+        Electric vehicle parts are coming soon.
+      </p>
+    );
+  }
+  return (
+    <Link
+      href="/vehicles/electric"
+      className="group mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[var(--ink)] hover:text-[var(--red)] transition-colors"
+    >
+      <Zap aria-hidden size={16} className="text-[var(--red)]" />
+      Electric only: {count} model{count === 1 ? "" : "s"} across every segment
+      <ArrowRight
+        aria-hidden
+        size={14}
+        className="transition-transform group-hover:translate-x-0.5"
+      />
+    </Link>
+  );
+}
+
+function SegmentCard({
+  value,
+  count,
+  image,
+}: {
+  value: VehicleCategory;
+  count: number;
+  image?: { heroImage: string; name: string };
+}) {
+  const cat = categoryByValue(value)!;
+  const Icon = SEGMENT_ICON[value];
+
+  return (
+    <Link
+      href={`/vehicles/${cat.slug}`}
+      className="group relative overflow-hidden block h-[280px] md:h-[340px] border border-[var(--line)] bg-zinc-900"
+    >
+      {image ? (
+        <Image
+          src={image.heroImage}
+          alt={image.name ? `${cat.label}: ${image.name}` : cat.label}
+          fill
+          unoptimized
+          className="object-cover transition-transform duration-700 ease-out group-hover:scale-105"
+          sizes="(min-width: 640px) 50vw, 100vw"
+        />
+      ) : (
+        <Icon
+          aria-hidden
+          size={220}
+          strokeWidth={0.6}
+          className="absolute -right-8 -bottom-8 text-white/[0.07] transition-transform duration-700 ease-out group-hover:scale-105"
+        />
+      )}
+      <div
+        aria-hidden
+        className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/5"
+      />
+
+      <div className="relative z-10 h-full flex flex-col justify-between p-6 md:p-8">
+        <div className="flex items-center justify-between">
+          <Icon aria-hidden size={22} className="text-white/80" />
+          <span className="w-10 h-10 flex items-center justify-center border border-white/25 text-white group-hover:bg-[var(--red)] group-hover:border-[var(--red)] transition-colors">
+            <ArrowUpRight aria-hidden size={18} />
+          </span>
+        </div>
+        <div>
+          <h3 className="text-[clamp(26px,3.4vw,36px)] leading-[1.1] font-black text-white tracking-tight mb-2">
+            {cat.label}
+          </h3>
+          <p className="text-white/70 text-sm max-w-xs">{cat.tagline}</p>
+          <p className="mt-4 text-xs font-semibold text-white/90 tnum">
+            {count} model{count === 1 ? "" : "s"} supported
+          </p>
+        </div>
+      </div>
+      <div
+        aria-hidden
+        className="absolute bottom-0 left-0 h-[3px] w-0 group-hover:w-full bg-[var(--red)] transition-all duration-500"
+      />
+    </Link>
   );
 }

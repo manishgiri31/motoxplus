@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { prisma } from "@/lib/prisma";
+import { isPowertrain, isVehicleCategory } from "@/lib/vehicle-categories";
 
 function toStringArray(v: unknown): string[] | undefined {
   if (v === undefined) return undefined;
@@ -43,7 +44,14 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
 
   if (body.name !== undefined) data.name = body.name.trim();
   if (body.slug !== undefined) data.slug = body.slug.trim().toLowerCase();
-  if (body.category !== undefined) data.category = body.category;
+  if (body.category !== undefined) {
+    if (!isVehicleCategory(body.category)) return NextResponse.json({ error: "Unknown vehicle segment" }, { status: 400 });
+    data.category = body.category;
+  }
+  if (body.powertrain !== undefined) {
+    if (!isPowertrain(body.powertrain)) return NextResponse.json({ error: "Unknown powertrain" }, { status: 400 });
+    data.powertrain = body.powertrain;
+  }
   if (body.manufacturerId !== undefined) data.manufacturerId = body.manufacturerId;
   if (body.engineCc !== undefined) data.engineCc = body.engineCc ? parseFloat(body.engineCc) : null;
   if (body.launchYear !== undefined) data.launchYear = body.launchYear ? parseInt(body.launchYear) : null;

@@ -105,10 +105,50 @@ class BaselineMigrationTest {
         DataSource ds = freshDatabase();
         var result = flyway(ds, "latest").migrate();
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).isEqualTo(7); // V1 baseline script + V2 marketplace + V3 vendor onboarding + V4 listings + V5 customer type/GSTIN + V6 Delhivery warehouses + V7 order idempotency key
+        assertThat(result.migrationsExecuted).isEqualTo(8); // V1 baseline script + V2 marketplace + V3 vendor onboarding + V4 listings + V5 customer type/GSTIN + V6 Delhivery warehouses + V7 order idempotency key + V8 vehicle segments
         JdbcTemplate jdbc = new JdbcTemplate(ds);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.\"Order\"", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM marketplace.permission", Integer.class)).isEqualTo(23); // 22 from V2 + vendor.warehouse.manage (V6)
+    }
+
+    /** V8 splits the old category list into segment + powertrain and carries existing rows across. */
+    @Test
+    void vehicleSegmentsMigrationMapsTheOldCategoriesAndVendorSegments() throws Exception {
+        DataSource ds = freshDatabase();
+        flyway(ds, "7").migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(ds);
+        jdbc.update("INSERT INTO \"VehicleManufacturer\" (id, name, slug, \"updatedAt\") VALUES ('m', 'Make', 'make', now())");
+        String vehicle = "INSERT INTO \"Vehicle\" (id, name, slug, category, \"manufacturerId\", \"updatedAt\") VALUES (?, ?, ?, ?::\"VehicleCategory\", 'm', now())";
+        jdbc.update(vehicle, "bike", "Bike", "bike", "MOTORCYCLE");
+        jdbc.update(vehicle, "ev", "EV", "ev", "ELECTRIC");
+        jdbc.update(vehicle, "cv", "Loader", "loader", "COMMERCIAL");
+        String type = "INSERT INTO \"VehicleType\" (id, category, \"updatedAt\") VALUES (?, ?::\"VehicleCategory\", now())";
+        jdbc.update(type, "t-scooter", "SCOOTER");
+        jdbc.update(type, "t-ev", "ELECTRIC");
+        jdbc.update(type, "t-cv", "COMMERCIAL");
+        String vendor = "INSERT INTO \"Vendor\" (id, \"vendorCode\", \"companyName\", \"ownerName\", email, phone, city, state, \"updatedAt\", \"vehicleSegments\") "
+                + "VALUES (?, ?, 'Co', 'Owner', ?, '9999999999', 'Pune', 'MH', now(), ?::\"VehicleSegment\"[])";
+        jdbc.update(vendor, "v1", "V1", "v1@e.test", "{SCOOTER,THREE_WHEELER,COMMERCIAL_VEHICLE}");
+        jdbc.update(vendor, "v2", "V2", "v2@e.test", "{}");
+
+        var result = flyway(ds, "latest").migrate();
+
+        assertThat(result.success).isTrue();
+        assertThat(jdbc.queryForList("SELECT id || ' ' || category || ' ' || powertrain FROM \"Vehicle\" ORDER BY id", String.class))
+                .containsExactly("bike MOTORCYCLE PETROL", "cv THREE_WHEELER_CARGO PETROL", "ev SCOOTER ELECTRIC");
+        assertThat(jdbc.queryForList("SELECT id || ' ' || category FROM \"VehicleType\" ORDER BY id", String.class))
+                .containsExactly("t-cv THREE_WHEELER_CARGO", "t-scooter SCOOTER");
+        assertThat(jdbc.queryForObject("SELECT \"vehicleSegments\"::text FROM \"Vendor\" WHERE id = 'v1'", String.class))
+                .isEqualTo("{SCOOTER,THREE_WHEELER_PASSENGER,THREE_WHEELER_CARGO,SMALL_COMMERCIAL,LIGHT_TRUCK,HEAVY_TRUCK,BUS}");
+        assertThat(jdbc.queryForObject("SELECT \"vehicleSegments\"::text FROM \"Vendor\" WHERE id = 'v2'", String.class)).isEqualTo("{}");
+        assertThat(jdbc.queryForList("SELECT unnest(enum_range(NULL::\"VehicleCategory\"))::text", String.class))
+                .containsExactly("MOTORCYCLE", "SCOOTER", "THREE_WHEELER_PASSENGER", "THREE_WHEELER_CARGO",
+                        "SMALL_COMMERCIAL", "LIGHT_TRUCK", "HEAVY_TRUCK", "BUS");
+        // Default still works for new vendors, and the throwaway helper is gone.
+        jdbc.update("INSERT INTO \"Vendor\" (id, \"vendorCode\", \"companyName\", \"ownerName\", email, phone, city, state, \"updatedAt\") "
+                + "VALUES ('v3', 'V3', 'Co', 'Owner', 'v3@e.test', '9999999999', 'Pune', 'MH', now())");
+        assertThat(jdbc.queryForObject("SELECT \"vehicleSegments\"::text FROM \"Vendor\" WHERE id = 'v3'", String.class)).isEqualTo("{}");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pg_proc WHERE proname = 'mx_v8_vehicle_segments'", Integer.class)).isZero();
     }
 
     // ---- BaselineGuard ----------------------------------------------------------------------------
@@ -178,7 +218,7 @@ class BaselineMigrationTest {
                 .callbacks(new BaselineGuard()).cleanDisabled(true).load().migrate();
 
         assertThat(result.success).isTrue();
-        assertThat(result.migrationsExecuted).as("only V2..V7 run; V1 is adopted, not executed").isEqualTo(6);
+        assertThat(result.migrationsExecuted).as("only V2..V8 run; V1 is adopted, not executed").isEqualTo(7);
         assertThat(jdbc.queryForObject("SELECT name FROM \"User\" WHERE id = 'keep'", String.class)).isEqualTo("Keep Me");
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM public.flyway_schema_history WHERE type = 'BASELINE' AND version = '1'", Integer.class)).isEqualTo(1);

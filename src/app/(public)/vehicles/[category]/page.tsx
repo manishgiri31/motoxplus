@@ -13,7 +13,7 @@ export async function generateMetadata(
   const params = await props.params;
   const cat = categoryBySlug(params.category);
   if (!cat) return { title: "Not Found" };
-  return { title: cat.label, description: `Browse all supported ${cat.label.toLowerCase()} and find compatible parts.` };
+  return { title: `${cat.label} spare parts`, description: `${cat.tagline}. Browse supported ${cat.label.toLowerCase()} and find parts that fit.` };
 }
 
 export default async function VehicleCategoryPage(props: { params: Promise<{ category: string }> }) {
@@ -31,10 +31,13 @@ export default async function VehicleCategoryPage(props: { params: Promise<{ cat
             ← All Vehicles
           </Link>
           <h1 className="font-display text-[clamp(28px,4vw,40px)] leading-[1.1] font-bold text-[var(--ink)] tracking-tight mt-4">
-            {cat.label.slice(0, -1)}<span className="text-[var(--red)]">s.</span>
+            {cat.label}<span className="text-[var(--red)]">.</span>
           </h1>
           <p className="text-[var(--muted)] mt-3 max-w-xl">
-            {vehicles.length} model{vehicles.length === 1 ? "" : "s"} supported. Select yours to see compatible parts.
+            {cat.tagline}.{" "}
+            {vehicles.length > 0
+              ? `${vehicles.length} model${vehicles.length === 1 ? "" : "s"} supported. Select yours to see compatible parts.`
+              : "We're adding models and parts for this segment now."}
           </p>
         </div>
       </section>
@@ -42,8 +45,14 @@ export default async function VehicleCategoryPage(props: { params: Promise<{ cat
       <section className="py-16 px-4 md:px-8">
         <div className="max-w-7xl mx-auto">
           {vehicles.length === 0 ? (
-            <div className="text-center py-24">
-              <p className="text-[var(--text-muted)]">No {cat.label.toLowerCase()} added yet. Check back soon.</p>
+            <div className="max-w-md">
+              <p className="text-[var(--ink)] font-semibold">No {cat.label.toLowerCase()} listed yet.</p>
+              <p className="text-[var(--text-muted)] text-sm mt-2">
+                Dealers and fleet owners can still ask for parts: tell us the model and we&apos;ll source them.
+              </p>
+              <Link href="/contact" className="inline-block mt-5 text-sm font-semibold text-[var(--red)] hover:underline">
+                Request parts →
+              </Link>
             </div>
           ) : (
             <VehicleGrid vehicles={JSON.parse(JSON.stringify(vehicles))} categorySlug={cat.slug} />

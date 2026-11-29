@@ -1,15 +1,19 @@
 "use client";
 
-import { Bike, Car, Truck, CircleEllipsis, type LucideIcon } from "lucide-react";
+import { Bike, Bus, Car, CarTaxiFront, CircleEllipsis, Container, PackageOpen, Truck, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { VEHICLE_SEGMENTS, type VehicleSegmentValue } from "@/lib/catalog/vehicle-segments";
 
 const ICONS: Record<VehicleSegmentValue, LucideIcon> = {
   MOTORCYCLE: Bike,
   SCOOTER: Bike,
-  THREE_WHEELER: Truck,
+  THREE_WHEELER_PASSENGER: CarTaxiFront,
+  THREE_WHEELER_CARGO: PackageOpen,
+  SMALL_COMMERCIAL: Truck,
+  LIGHT_TRUCK: Truck,
+  HEAVY_TRUCK: Container,
+  BUS: Bus,
   PASSENGER_CAR: Car,
-  COMMERCIAL_VEHICLE: Truck,
   OTHER: CircleEllipsis,
 };
 
@@ -43,7 +47,7 @@ export function VehicleSegmentPicker({
       </legend>
       <div
         className={cn(
-          "grid grid-cols-2 gap-px border sm:grid-cols-3",
+          "grid grid-cols-1 gap-px border min-[400px]:grid-cols-2",
           error ? "border-[var(--sig-danger-fg)] bg-[var(--sig-danger-fg)]" : "border-[var(--input-border)] bg-[var(--input-border)]"
         )}
       >
