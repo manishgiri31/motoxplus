@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Plus, Bike, Factory, LayoutGrid, ScanSearch, Image as ImageIcon } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { VEHICLE_GROUPS, categoryByValue, isVehicleCategory, powertrainLabel } from "@/lib/vehicle-categories";
 
 export default async function AdminVehiclesPage(
   props: {
@@ -10,11 +11,12 @@ export default async function AdminVehiclesPage(
 ) {
   const searchParams = await props.searchParams;
   const search = searchParams.search?.trim();
+  const category = isVehicleCategory(searchParams.category) ? searchParams.category : undefined;
 
   const vehicles = await prisma.vehicle.findMany({
     where: {
       ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
-      ...(searchParams.category ? { category: searchParams.category as never } : {}),
+      ...(category ? { category } : {}),
     },
     include: {
       manufacturer: { select: { name: true, logo: true } },
@@ -35,7 +37,7 @@ export default async function AdminVehiclesPage(
             <Factory size={14} /> Manufacturers
           </Link>
           <Link href="/admin/vehicles/sections" className="flex items-center gap-2 glass border border-[var(--border-color)] text-[var(--text-secondary)] font-bold px-4 py-2.5 rounded-xl transition-colors text-sm hover:border-red-900/40">
-            <LayoutGrid size={14} /> Bike Sections
+            <LayoutGrid size={14} /> Part Sections
           </Link>
           <Link href="/admin/vehicles/types" className="flex items-center gap-2 glass border border-[var(--border-color)] text-[var(--text-secondary)] font-bold px-4 py-2.5 rounded-xl transition-colors text-sm hover:border-red-900/40">
             <ImageIcon size={14} /> Vehicle Types
@@ -49,13 +51,32 @@ export default async function AdminVehiclesPage(
         </div>
       </div>
 
-      <form method="GET" action="/admin/vehicles" className="mb-6 max-w-md">
+      <form method="GET" action="/admin/vehicles" className="mb-6 flex max-w-2xl flex-col gap-3 sm:flex-row">
         <input
           name="search"
           defaultValue={search}
           placeholder="Search vehicle name…"
-          className="w-full bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] placeholder:text-[var(--text-muted)]"
+          aria-label="Search vehicle name"
+          className="w-full flex-1 bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] placeholder:text-[var(--text-muted)]"
         />
+        <select
+          name="category"
+          defaultValue={category ?? ""}
+          aria-label="Filter by segment"
+          className="bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)] sm:w-60"
+        >
+          <option value="">All segments</option>
+          {VEHICLE_GROUPS.map((g) => (
+            <optgroup key={g.key} label={g.label}>
+              {g.categories.map((c) => (
+                <option key={c} value={c}>{categoryByValue(c)?.label ?? c}</option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <button type="submit" className="glass border border-[var(--border-color)] text-[var(--text-secondary)] font-bold px-4 py-2.5 rounded-xl text-sm hover:border-red-900/40">
+          Filter
+        </button>
       </form>
 
       <div className="glass border border-[var(--border-color)] rounded-xl overflow-hidden">
@@ -63,7 +84,7 @@ export default async function AdminVehiclesPage(
           <thead>
             <tr className="border-b border-[var(--border-color)]">
               <th className="px-4 py-3 text-left text-xs text-[var(--text-muted)]">Vehicle</th>
-              <th className="px-4 py-3 text-left text-xs text-[var(--text-muted)] hidden md:table-cell">Category</th>
+              <th className="px-4 py-3 text-left text-xs text-[var(--text-muted)] hidden md:table-cell">Segment</th>
               <th className="px-4 py-3 text-left text-xs text-[var(--text-muted)] hidden lg:table-cell">Generations</th>
               <th className="px-4 py-3 text-left text-xs text-[var(--text-muted)] hidden lg:table-cell">Variants</th>
               <th className="px-4 py-3 text-left text-xs text-[var(--text-muted)] hidden sm:table-cell">Fitments</th>
@@ -96,7 +117,10 @@ export default async function AdminVehiclesPage(
                     </Link>
                   </td>
                   <td className="px-4 py-4 hidden md:table-cell">
-                    <span className="text-[var(--text-muted)] text-xs">{v.category}</span>
+                    <span className="text-[var(--text-muted)] text-xs">
+                      {categoryByValue(v.category)?.label ?? v.category}
+                      {v.powertrain !== "PETROL" && <> · {powertrainLabel(v.powertrain)}</>}
+                    </span>
                   </td>
                   <td className="px-4 py-4 hidden lg:table-cell">
                     <span className="text-[var(--text-muted)] text-xs">{v._count.generations}</span>

@@ -25,8 +25,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @ConditionalOnProperty(name = "marketplace.enabled", havingValue = "true")
 public class SuppliedCategoriesService {
-    /** public."VehicleSegment", same order as src/lib/catalog/vehicle-segments.ts. */
-    public static final List<String> SEGMENTS = List.of("MOTORCYCLE", "SCOOTER", "THREE_WHEELER", "PASSENGER_CAR", "COMMERCIAL_VEHICLE", "OTHER");
+    /** public."VehicleSegment" (V8), same order as src/lib/catalog/vehicle-segments.ts. */
+    public static final List<String> SEGMENTS = List.of(
+            "MOTORCYCLE", "SCOOTER",
+            "THREE_WHEELER_PASSENGER", "THREE_WHEELER_CARGO",
+            "SMALL_COMMERCIAL", "LIGHT_TRUCK", "HEAVY_TRUCK", "BUS",
+            "PASSENGER_CAR", "OTHER");
 
     public record Request(List<String> categoryIds, List<String> vehicleSegments) {}
 

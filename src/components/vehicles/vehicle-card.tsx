@@ -10,9 +10,13 @@ export interface VehicleCardData {
   yearTo: number | null;
   heroImage: string | null;
   manufacturer: { name: string; logo: string | null };
+  powertrain?: string;
+  /** Set when one grid mixes segments (/vehicles/electric): the vehicle's own segment slug and label. */
+  segment?: { slug: string; label: string };
 }
 
-export function VehicleCard({ vehicle, categorySlug }: { vehicle: VehicleCardData; categorySlug: string }) {
+export function VehicleCard({ vehicle, categorySlug }: { vehicle: VehicleCardData; categorySlug?: string }) {
+  const slug = vehicle.segment?.slug ?? categorySlug;
   const years =
     vehicle.yearFrom && vehicle.yearTo
       ? `${vehicle.yearFrom}–${vehicle.yearTo}`
@@ -22,14 +26,14 @@ export function VehicleCard({ vehicle, categorySlug }: { vehicle: VehicleCardDat
 
   return (
     <Link
-      href={`/vehicles/${categorySlug}/${vehicle.slug}`}
+      href={`/vehicles/${slug}/${vehicle.slug}`}
       className="group bg-[var(--card)] border border-[var(--line)] hover:border-[var(--red)]/40 transition-colors block"
     >
       <div className="relative h-44 bg-[var(--paper)] border-b border-[var(--line)] flex items-center justify-center overflow-hidden">
         <VehicleImage
           src={vehicle.heroImage}
           alt={vehicle.name}
-          logId={`${categorySlug}/${vehicle.slug}`}
+          logId={`${slug}/${vehicle.slug}`}
           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 25vw"
           className="p-3 group-hover:scale-[1.02] transition-transform duration-300"
         />
@@ -46,8 +50,9 @@ export function VehicleCard({ vehicle, categorySlug }: { vehicle: VehicleCardDat
         <h3 className="text-[var(--ink)] font-bold text-base mb-2 group-hover:text-[var(--red)] transition-colors">
           {vehicle.name}
         </h3>
-        <div className="flex items-center gap-3 text-xs text-[var(--muted)]">
-          {vehicle.engineCc && <span>{vehicle.engineCc}cc</span>}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted)]">
+          {vehicle.segment && <span>{vehicle.segment.label}</span>}
+          {vehicle.powertrain === "ELECTRIC" ? <span>Electric</span> : vehicle.engineCc ? <span>{vehicle.engineCc}cc</span> : null}
           {years && <span>{years}</span>}
         </div>
       </div>

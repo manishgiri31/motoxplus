@@ -1255,6 +1255,7 @@ model Vehicle {
   name            String
   slug            String                         @unique
   category        VehicleCategory
+  powertrain      Powertrain                     @default(PETROL)
   manufacturerId  String
   engineCc        Float?
   launchYear      Int?
@@ -1293,6 +1294,7 @@ model Vehicle {
   vinPatterns     VehicleVinPattern[]
 
   @@index([category, isActive])
+  @@index([powertrain, isActive])
   @@index([manufacturerId])
 }
 
@@ -1324,7 +1326,7 @@ model VehicleGallery {
 }
 
 /// *
-///  * One row per VehicleCategory — backs the category card image on /vehicles (Motorcycles, Scooters, Electric, Commercial).
+///  * One row per VehicleCategory — backs the segment card image on /vehicles.
 model VehicleType {
   id        String          @id @default(cuid())
   category  VehicleCategory @unique
@@ -1777,12 +1779,17 @@ enum VendorCategory {
   SERVICES
 }
 
+/// Segments a supplier serves: every catalogue segment (VehicleCategory) plus two the catalogue does not list.
 enum VehicleSegment {
   MOTORCYCLE
   SCOOTER
-  THREE_WHEELER
+  THREE_WHEELER_PASSENGER
+  THREE_WHEELER_CARGO
+  SMALL_COMMERCIAL
+  LIGHT_TRUCK
+  HEAVY_TRUCK
+  BUS
   PASSENGER_CAR
-  COMMERCIAL_VEHICLE
   OTHER
 }
 
@@ -1875,11 +1882,24 @@ enum DirectPaymentMethod {
   BANK_TRANSFER
 }
 
+/// What a vehicle IS (its segment). What drives it is `Powertrain`, a separate axis (Flyway V8).
 enum VehicleCategory {
   MOTORCYCLE
   SCOOTER
+  THREE_WHEELER_PASSENGER
+  THREE_WHEELER_CARGO
+  SMALL_COMMERCIAL
+  LIGHT_TRUCK
+  HEAVY_TRUCK
+  BUS
+}
+
+enum Powertrain {
+  PETROL
+  DIESEL
+  CNG
+  LPG
   ELECTRIC
-  COMMERCIAL
 }
 
 enum EmissionStandard {

@@ -32,7 +32,7 @@ async function compressImage(file: File, maxDim: number, quality: number): Promi
   });
 }
 
-/** One image per vehicle category (Motorcycles, Scooters, Electric, Commercial) — powers the /vehicles landing page cards. */
+/** One image per vehicle segment — powers the /vehicles landing page cards. */
 export function VehicleTypeImageUploader() {
   const [heroImages, setHeroImages] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);

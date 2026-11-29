@@ -3,6 +3,7 @@ import { revalidateTag } from "next/cache";
 import { requireAdmin } from "@/lib/auth/require-admin";
 import { prisma } from "@/lib/prisma";
 import { clampSearch } from "@/lib/query-limits";
+import { isPowertrain, isVehicleCategory } from "@/lib/vehicle-categories";
 
 function toStringArray(v: unknown): string[] {
   if (Array.isArray(v)) return v.map(String).map((s) => s.trim()).filter(Boolean);
@@ -16,13 +17,14 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const search = clampSearch(searchParams.get("search"));
   const manufacturerId = searchParams.get("manufacturerId") ?? undefined;
-  const category = searchParams.get("category") ?? undefined;
+  const categoryParam = searchParams.get("category");
+  const category = isVehicleCategory(categoryParam) ? categoryParam : undefined;
 
   const vehicles = await prisma.vehicle.findMany({
     where: {
       ...(search ? { name: { contains: search, mode: "insensitive" } } : {}),
       ...(manufacturerId ? { manufacturerId } : {}),
-      ...(category ? { category: category as never } : {}),
+      ...(category ? { category } : {}),
     },
     include: {
       manufacturer: { select: { name: true, logo: true } },
@@ -41,12 +43,20 @@ export async function POST(req: NextRequest) {
   if (!name?.trim() || !slug?.trim() || !category || !manufacturerId) {
     return NextResponse.json({ error: "name, slug, category and manufacturerId are required" }, { status: 400 });
   }
+  if (!isVehicleCategory(category)) {
+    return NextResponse.json({ error: "Unknown vehicle segment" }, { status: 400 });
+  }
+  const powertrain = body.powertrain ?? "PETROL";
+  if (!isPowertrain(powertrain)) {
+    return NextResponse.json({ error: "Unknown powertrain" }, { status: 400 });
+  }
 
   const vehicle = await prisma.vehicle.create({
     data: {
       name: name.trim(),
       slug: slug.trim().toLowerCase(),
       category,
+      powertrain,
       manufacturerId,
       engineCc: body.engineCc ? parseFloat(body.engineCc) : null,
       launchYear: body.launchYear ? parseInt(body.launchYear) : null,

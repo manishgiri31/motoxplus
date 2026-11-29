@@ -1,9 +1,10 @@
+import type { Powertrain, VehicleCategory } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { BROWSABLE_CATEGORY_WHERE, productCategorySlugWhere } from "@/lib/catalog/storefront-categories";
 import { prisma } from "@/lib/prisma";
 import { buildSearchWhere } from "@/lib/product-search";
 import { getCompatibleProductIds, getCompatibleProducts, getCompatibilityCount, getVehicleSections, type CompatibilityFilter } from "@/lib/vehicle/compatibility";
-import { categoryBySlug } from "@/lib/vehicle-categories";
+import { categoryBySlug, categoryByValue } from "@/lib/vehicle-categories";
 
 /**
  * Cached reads for the public storefront (catalog list, product detail,
@@ -184,9 +185,9 @@ export const getReviewStats = unstable_cache(fetchReviewStats, ["review-stats-v1
 
 // ── Vehicle browsing (/vehicles/[category], /vehicles/[category]/[slug]) ─
 
-async function fetchVehiclesByCategory(categoryValue: string) {
+async function fetchVehiclesByCategory(categoryValue: VehicleCategory) {
   return prisma.vehicle.findMany({
-    where: { category: categoryValue as any, isActive: true },
+    where: { category: categoryValue, isActive: true },
     include: { manufacturer: { select: { name: true, logo: true } } },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
   });
@@ -194,7 +195,22 @@ async function fetchVehiclesByCategory(categoryValue: string) {
 
 export const getVehiclesByCategory = unstable_cache(
   fetchVehiclesByCategory,
-  ["vehicles-by-category-v1"],
+  ["vehicles-by-category-v2"],
+  { revalidate: CATALOG_REVALIDATE, tags: ["vehicles"] }
+);
+
+/** Every active vehicle with one powertrain, across all segments (/vehicles/electric). */
+async function fetchVehiclesByPowertrain(powertrain: Powertrain) {
+  return prisma.vehicle.findMany({
+    where: { powertrain, isActive: true },
+    include: { manufacturer: { select: { name: true, logo: true } } },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+  });
+}
+
+export const getVehiclesByPowertrain = unstable_cache(
+  fetchVehiclesByPowertrain,
+  ["vehicles-by-powertrain-v1"],
   { revalidate: CATALOG_REVALIDATE, tags: ["vehicles"] }
 );
 
@@ -350,9 +366,7 @@ async function fetchBrandVehicleCategory(params: BrandVehicleCategoryParams) {
   const products = allCompatible.filter((p) => p.categoryId === category.id);
   if (products.length === 0) return null;
 
-  const vehicleCategory = categoryBySlug(
-    vehicle.category === "MOTORCYCLE" ? "motorcycle" : vehicle.category === "SCOOTER" ? "scooter" : vehicle.category === "ELECTRIC" ? "electric" : "commercial"
-  );
+  const vehicleCategory = categoryByValue(vehicle.category);
 
   return { manufacturer, vehicle, category, products, vehicleCategory };
 }

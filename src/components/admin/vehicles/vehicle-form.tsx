@@ -4,8 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import { VehicleHeroImageUploader } from "@/components/admin/vehicle-image-uploader";
-
-const CATEGORIES = ["MOTORCYCLE", "SCOOTER", "ELECTRIC", "COMMERCIAL"];
+import { POWERTRAINS, VEHICLE_GROUPS, categoryByValue } from "@/lib/vehicle-categories";
 
 interface ManufacturerOption {
   id: string;
@@ -17,6 +16,7 @@ interface VehicleInitial {
   name: string;
   slug: string;
   category: string;
+  powertrain: string;
   manufacturerId: string;
   engineCc: number | null;
   launchYear: number | null;
@@ -52,6 +52,7 @@ export function VehicleForm({
     name: vehicle?.name ?? "",
     slug: vehicle?.slug ?? "",
     category: vehicle?.category ?? "MOTORCYCLE",
+    powertrain: vehicle?.powertrain ?? "PETROL",
     manufacturerId: vehicle?.manufacturerId ?? manufacturers[0]?.id ?? "",
     engineCc: toField(vehicle?.engineCc),
     launchYear: toField(vehicle?.launchYear),
@@ -124,19 +125,34 @@ export function VehicleForm({
           </label>
           <input value={form.slug} onChange={(e) => set("slug", e.target.value)} className="w-full bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm font-mono text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]" />
         </div>
-        <div>
-          <label className="block text-[var(--text-muted)] text-xs font-semibold mb-1.5">Category</label>
-          <select value={form.category} onChange={(e) => set("category", e.target.value)} className="w-full bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]">
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
           <label className="block text-[var(--text-muted)] text-xs font-semibold mb-1.5">Manufacturer</label>
           <select value={form.manufacturerId} onChange={(e) => set("manufacturerId", e.target.value)} className="w-full bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]">
             {manufacturers.map((m) => (
               <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="vehicle-segment" className="block text-[var(--text-muted)] text-xs font-semibold mb-1.5">Segment</label>
+          <select id="vehicle-segment" value={form.category} onChange={(e) => set("category", e.target.value)} className="w-full bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]">
+            {VEHICLE_GROUPS.map((g) => (
+              <optgroup key={g.key} label={g.label}>
+                {g.categories.map((c) => (
+                  <option key={c} value={c}>{categoryByValue(c)?.label ?? c}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="vehicle-powertrain" className="block text-[var(--text-muted)] text-xs font-semibold mb-1.5">Powertrain</label>
+          <select id="vehicle-powertrain" value={form.powertrain} onChange={(e) => set("powertrain", e.target.value)} className="w-full bg-[var(--bg-input)] border border-[var(--border-color)] rounded-xl px-4 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]">
+            {POWERTRAINS.map((p) => (
+              <option key={p.value} value={p.value}>{p.label}</option>
             ))}
           </select>
         </div>

@@ -78,7 +78,7 @@ public class SearchController {
                     .toList());
             addGroup(groups, "vehicles", "Vehicles", search.vehicles(q, SECONDARY_LIMIT).stream()
                     .map(v -> item(v.manufacturer() + " " + v.name(),
-                            "/vehicles/" + v.category().toLowerCase(Locale.ROOT) + "/" + v.slug(),
+                            "/vehicles/" + vehicleSlug(v.category()) + "/" + v.slug(),
                             "Parts that fit this " + vehicleNoun(v.category()), "vehicle", null))
                     .toList());
             addGroup(groups, "pages", "Help & pages", SitePages.search(q, SECONDARY_LIMIT).stream()
@@ -123,12 +123,26 @@ public class SearchController {
         return m;
     }
 
+    /** Same slugs as src/lib/vehicle-categories.ts (VEHICLE_CATEGORIES). */
+    private static String vehicleSlug(String category) {
+        return switch (category) {
+            case "THREE_WHEELER_PASSENGER" -> "passenger-three-wheeler";
+            case "THREE_WHEELER_CARGO" -> "cargo-three-wheeler";
+            case "SMALL_COMMERCIAL" -> "small-commercial-vehicle";
+            case "LIGHT_TRUCK" -> "light-truck";
+            case "HEAVY_TRUCK" -> "truck";
+            default -> category.toLowerCase(Locale.ROOT); // MOTORCYCLE, SCOOTER, BUS
+        };
+    }
+
     private static String vehicleNoun(String category) {
         return switch (category) {
+            case "MOTORCYCLE" -> "bike";
             case "SCOOTER" -> "scooter";
-            case "ELECTRIC" -> "EV";
-            case "COMMERCIAL" -> "vehicle";
-            default -> "bike";
+            case "THREE_WHEELER_PASSENGER", "THREE_WHEELER_CARGO" -> "three-wheeler";
+            case "SMALL_COMMERCIAL", "LIGHT_TRUCK", "HEAVY_TRUCK" -> "truck";
+            case "BUS" -> "bus";
+            default -> "vehicle";
         };
     }
 
