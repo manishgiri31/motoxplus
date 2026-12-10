@@ -131,7 +131,7 @@ export function ApplicationReview({ vendorId }: { vendorId: string }) {
                   ["Legal name", app.business.businessName],
                   ["Type", BUSINESS_TYPES.find((t) => t.value === app.business!.businessType)?.label ?? app.business.businessType],
                   ["PAN", app.business.pan, true],
-                  ["GSTIN", app.business.gstin || "Not GST-registered", !!app.business.gstin],
+                  ["GSTIN", app.business.gstin || "Not provided", !!app.business.gstin],
                   ["Address", `${app.business.address}, ${app.business.city}, ${app.business.state} ${app.business.pincode}`],
                 ]}
               />

@@ -135,7 +135,7 @@ export function DealerSidebar({ user }: Props) {
   );
 
   return (
-    <>
+    <div className="dealer-sidebar print:hidden">
       {/* Desktop sidebar */}
       <aside className="hidden md:flex fixed left-0 top-0 bottom-0 w-64 bg-[var(--bg-secondary)] border-r border-[var(--border-subtle)] flex-col z-40">
         <SidebarContent />
@@ -167,6 +167,6 @@ export function DealerSidebar({ user }: Props) {
           </aside>
         </div>
       )}
-    </>
+    </div>
   );
 }

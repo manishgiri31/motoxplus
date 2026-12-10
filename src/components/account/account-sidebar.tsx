@@ -111,7 +111,7 @@ export function AccountSidebar({ user }: Props) {
   );
 
   return (
-    <>
+    <div className="account-sidebar print:hidden">
       <aside className="hidden md:flex fixed left-0 top-0 bottom-0 w-64 bg-[var(--bg-secondary)] border-r border-[var(--border-subtle)] flex-col z-40">
         <SidebarContent />
       </aside>
@@ -131,6 +131,6 @@ export function AccountSidebar({ user }: Props) {
           </aside>
         </div>
       )}
-    </>
+    </div>
   );
 }

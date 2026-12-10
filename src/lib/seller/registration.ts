@@ -4,6 +4,7 @@
  * messages and is authoritative; these exist so a form can point at a mistake before a round trip.
  */
 import { z } from "zod";
+import { normalizeGstin } from "@/lib/gst/gstin";
 
 // ───────────────────────── options ─────────────────────────
 
@@ -51,7 +52,12 @@ export const businessSchema = z
       error: "Select your business type",
     }),
     pan: z.preprocess(upper, z.string().min(1, "Business PAN is required").regex(PAN_REGEX, "PAN looks like ABCDE1234F")),
-    gstin: z.preprocess(upper, z.string().regex(GSTIN_REGEX, "Enter a valid 15-character GSTIN").or(z.literal(""))),
+    gstin: z
+      .union([z.string(), z.null(), z.undefined()])
+      .transform((val) => normalizeGstin(val))
+      .refine((val) => val === null || GSTIN_REGEX.test(val), {
+        message: "Enter a valid 15-character GSTIN",
+      }),
     address: text("Business address", 8, 300),
     state: z.string().min(1, "Select a state"),
     city: text("City", 2, 80),

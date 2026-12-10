@@ -62,7 +62,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         'companyName': _companyCtrl.text.trim(),
         'ownerName': _ownerCtrl.text.trim(),
         'phone': _phoneCtrl.text.trim(),
-        'gstNumber': _gstCtrl.text.trim().toUpperCase(),
+        'gstNumber': _gstCtrl.text.replaceAll(RegExp(r'\s+'), '').toUpperCase().isEmpty
+            ? null
+            : _gstCtrl.text.replaceAll(RegExp(r'\s+'), '').toUpperCase(),
         'address': _addressCtrl.text.trim(),
         'city': _cityCtrl.text.trim(),
         'state': _stateCtrl.text.trim(),
@@ -220,10 +222,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
             _field(_phoneCtrl, 'Phone Number', Icons.phone_outlined,
                 keyboard: TextInputType.phone, validator: _required),
             const SizedBox(height: 14),
-            _field(_gstCtrl, 'GST Number', Icons.receipt_outlined,
+            _field(_gstCtrl, 'GSTIN (Optional)', Icons.receipt_outlined,
                 validator: (v) {
-                  if (v == null || v.isEmpty) return 'Required';
-                  if (v.length != 15) return 'GST must be 15 characters';
+                  if (v == null || v.trim().isEmpty) return null;
+                  final clean = v.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+                  if (!RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$').hasMatch(clean)) {
+                    return 'Enter a valid 15-character GSTIN';
+                  }
                   return null;
                 }),
             const SizedBox(height: 14),

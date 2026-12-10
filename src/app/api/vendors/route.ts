@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { generateVendorCode } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 import { validateVendorSupply } from "@/lib/catalog/part-categories";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 
 const ADMIN_ROLES = ["ADMIN", "SUPER_ADMIN"];
 
@@ -76,6 +77,17 @@ export async function POST(req: NextRequest) {
   const existing = await prisma.vendor.findUnique({ where: { email } });
   if (existing) return NextResponse.json({ error: "Vendor with this email already exists" }, { status: 409 });
 
+  const normalizedGstin = normalizeGstin(typeof gstNumber === "string" ? gstNumber : null);
+  if (normalizedGstin) {
+    if (!isWellFormedGstin(normalizedGstin)) {
+      return NextResponse.json({ error: "Invalid GST number" }, { status: 400 });
+    }
+    const gstConflict = await prisma.vendor.findUnique({ where: { gstNumber: normalizedGstin } });
+    if (gstConflict) {
+      return NextResponse.json({ error: "GST number already registered" }, { status: 409 });
+    }
+  }
+
   const vendorCode = generateVendorCode();
 
   let userId: string | undefined;
@@ -102,7 +114,7 @@ export async function POST(req: NextRequest) {
       phone,
       vehicleSegments: supply.vehicleSegments,
       partCategories: { create: supply.categoryIds.map((categoryId) => ({ categoryId })) },
-      gstNumber: gstNumber || null,
+      gstNumber: normalizedGstin,
       panNumber: panNumber || null,
       address,
       city,

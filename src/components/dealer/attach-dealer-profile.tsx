@@ -4,6 +4,7 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { INDIAN_STATES } from "@/lib/seller/registration";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 
 type Values = { companyName: string; gstNumber: string; state: string; city: string; pincode: string; shopAddress: string };
 
@@ -19,7 +20,7 @@ export function AttachDealerProfile({ email, hasDealer }: { email: string; hasDe
   const [busy, setBusy] = React.useState(false);
 
   const on = (k: keyof Values) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    setV((s) => ({ ...s, [k]: k === "gstNumber" ? e.target.value.toUpperCase() : e.target.value }));
+    setV((s) => ({ ...s, [k]: k === "gstNumber" ? e.target.value.toUpperCase().replace(/\s/g, "") : e.target.value }));
     setErrors((er) => ({ ...er, [k]: undefined }));
   };
 
@@ -40,6 +41,8 @@ export function AttachDealerProfile({ email, hasDealer }: { email: string; hasDe
     if (!hasDealer) {
       const errs: Partial<Record<keyof Values, string>> = {};
       if (v.companyName.trim().length < 2) errs.companyName = "Enter your shop or company name";
+      const normalizedGstin = normalizeGstin(v.gstNumber);
+      if (normalizedGstin && !isWellFormedGstin(normalizedGstin)) errs.gstNumber = "Enter a valid 15-character GSTIN";
       if (!v.state) errs.state = "Select a state";
       if (v.city.trim().length < 2) errs.city = "Enter your city";
       if (v.pincode && !/^[1-9][0-9]{5}$/.test(v.pincode.trim())) errs.pincode = "Enter a 6-digit pincode";
@@ -56,7 +59,7 @@ export function AttachDealerProfile({ email, hasDealer }: { email: string; hasDe
           body: JSON.stringify({
             attach: true,
             companyName: v.companyName.trim(),
-            gstNumber: v.gstNumber.trim(),
+            gstNumber: normalizeGstin(v.gstNumber),
             state: v.state,
             city: v.city.trim(),
             pincode: v.pincode.trim(),
@@ -96,8 +99,8 @@ export function AttachDealerProfile({ email, hasDealer }: { email: string; hasDe
           <Field label="Shop / company name" name="companyName" required error={errors.companyName} span={2}>
             <Input value={v.companyName} onChange={on("companyName")} autoComplete="organization" maxLength={120} />
           </Field>
-          <Field label="GST number" name="gstNumber" hint="Optional. Needed for GST invoices." error={errors.gstNumber} span={2}>
-            <Input value={v.gstNumber} onChange={on("gstNumber")} maxLength={15} />
+          <Field label="GSTIN (Optional)" name="gstNumber" hint="Optional. Needed for GST invoices." error={errors.gstNumber} span={2}>
+            <Input value={v.gstNumber} onChange={on("gstNumber")} placeholder="GSTIN (Optional)" maxLength={15} />
           </Field>
           <Field label="State" name="state" required error={errors.state}>
             <Select value={v.state} onChange={on("state")}>

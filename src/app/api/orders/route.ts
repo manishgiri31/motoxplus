@@ -300,11 +300,16 @@ export async function POST(req: NextRequest) {
   // Order.channel. Place of supply is the delivery address's state, not the
   // dealer's registered state — a dealer can ship to a different state than
   // their own registration.
-  const placeOfSupply = deliveryState || dealer.state;
+  const placeOfSupply = (typeof deliveryState === "string" && deliveryState.trim()) || dealer.state;
   const sellerState = await getSellerState();
   let gstSplit;
   try {
-    gstSplit = computeGstSplit({ placeOfSupply, sellerState, gstAmount: pricing.gstAmount });
+    gstSplit = computeGstSplit({
+      placeOfSupply,
+      buyerGstin: dealer.gstNumber,
+      sellerState,
+      gstAmount: pricing.gstAmount,
+    });
   } catch (err) {
     if (err instanceof UnrecognizedStateError) {
       return NextResponse.json(

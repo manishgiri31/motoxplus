@@ -112,11 +112,111 @@ function normalizeKey(input: string): string {
     .replace(/\s+/g, " ");
 }
 
+/** Canonical display names keyed by 2-digit GST state/UT code. */
+export const GST_STATE_NAMES: Record<string, string> = {
+  "01": "Jammu and Kashmir",
+  "02": "Himachal Pradesh",
+  "03": "Punjab",
+  "04": "Chandigarh",
+  "05": "Uttarakhand",
+  "06": "Haryana",
+  "07": "Delhi",
+  "08": "Rajasthan",
+  "09": "Uttar Pradesh",
+  "10": "Bihar",
+  "11": "Sikkim",
+  "12": "Arunachal Pradesh",
+  "13": "Nagaland",
+  "14": "Manipur",
+  "15": "Mizoram",
+  "16": "Tripura",
+  "17": "Meghalaya",
+  "18": "Assam",
+  "19": "West Bengal",
+  "20": "Jharkhand",
+  "21": "Odisha",
+  "22": "Chhattisgarh",
+  "23": "Madhya Pradesh",
+  "24": "Gujarat",
+  "26": "Dadra and Nagar Haveli and Daman and Diu",
+  "27": "Maharashtra",
+  "29": "Karnataka",
+  "30": "Goa",
+  "31": "Lakshadweep",
+  "32": "Kerala",
+  "33": "Tamil Nadu",
+  "34": "Puducherry",
+  "35": "Andaman and Nicobar Islands",
+  "36": "Telangana",
+  "37": "Andhra Pradesh",
+  "38": "Ladakh",
+};
+
+/** Resolves a 2-digit GST state code (e.g. "07" or "7") to its canonical state name, or null. */
+export function getGstStateNameByCode(code: string): string | null {
+  const trimmed = code.trim();
+  if (!/^\d{1,2}$/.test(trimmed)) return null;
+  const padded = trimmed.padStart(2, "0");
+  return GST_STATE_NAMES[padded] ?? null;
+}
+
 /** Resolves free-text state input to its 2-digit GST state code, or null if unrecognized. */
-export function resolveGstStateCode(input: string): string | null {
+export function resolveGstStateCode(input: string | null | undefined): string | null {
+  if (typeof input !== "string" || !input.trim()) return null;
   const key = normalizeKey(input);
   if (GST_STATE_CODES[key]) return GST_STATE_CODES[key];
   const aliased = ALIASES[key];
   if (aliased) return GST_STATE_CODES[aliased] ?? null;
   return null;
+}
+
+export interface ResolvedGstStateInfo {
+  stateName: string;
+  stateCode: string | null;
+  formatted: string;
+}
+
+/**
+ * Resolves a state name/code (and optional GSTIN prefix fallback) into a
+ * display-ready state name, 2-digit code, and `"<State> (<Code>)"` label.
+ */
+export function resolveGstStateInfo(
+  stateOrCode?: string | null,
+  gstin?: string | null
+): ResolvedGstStateInfo {
+  const raw = stateOrCode?.trim() ?? "";
+  let stateCode: string | null = null;
+  let stateName = raw;
+
+  if (raw) {
+    const codeFromName = resolveGstStateCode(raw);
+    if (codeFromName) {
+      stateCode = codeFromName;
+      stateName = GST_STATE_NAMES[codeFromName] ?? raw;
+    } else if (/^\d{1,2}$/.test(raw)) {
+      const padded = raw.padStart(2, "0");
+      const nameFromCode = GST_STATE_NAMES[padded];
+      if (nameFromCode) {
+        stateCode = padded;
+        stateName = nameFromCode;
+      }
+    }
+  }
+
+  if (!stateCode && gstin) {
+    const gstPrefix = gstin.trim().slice(0, 2);
+    if (/^\d{2}$/.test(gstPrefix) && GST_STATE_NAMES[gstPrefix]) {
+      stateCode = gstPrefix;
+      if (!stateName) {
+        stateName = GST_STATE_NAMES[gstPrefix];
+      }
+    }
+  }
+
+  const formatted =
+    stateName && stateCode
+      ? `${stateName} (${stateCode})`
+      : stateName || (stateCode ? `State Code ${stateCode}` : "—");
+
+  return { stateName: stateName || "—", stateCode, formatted };
 }

@@ -93,6 +93,7 @@ export function DocumentUploader({ documentType, existing, onUploaded }: Props) 
         <div className="flex items-center gap-2">
           <FileText className="w-4 h-4 text-[var(--text-muted)]" />
           <span className="text-sm font-medium text-[var(--text-primary)]">{label}</span>
+          <span className="text-xs text-[var(--text-muted)]">(Optional)</span>
         </div>
         {uploadedDoc && (
           <span className="flex items-center gap-1 text-xs text-green-500">

@@ -21,7 +21,7 @@ export default async function DealerProfilePage() {
     { label: "Owner Name", value: dealer.ownerName },
     { label: "Email", value: dealer.user.email || "" },
     { label: "Phone", value: dealer.phone },
-    { label: "GST Number", value: dealer.gstNumber },
+    { label: "GST Number", value: dealer.gstNumber || "Not provided" },
     { label: "Address", value: dealer.address },
     { label: "City", value: dealer.city },
     { label: "State", value: dealer.state },

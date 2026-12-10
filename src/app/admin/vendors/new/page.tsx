@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { PartCategoryPicker } from "@/components/catalog/part-category-picker";
 import { VehicleSegmentPicker } from "@/components/catalog/vehicle-segment-picker";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 
 const STATES = [
   "Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa","Gujarat",
@@ -58,13 +59,18 @@ export default function NewVendorPage() {
       document.getElementById(errs.categoryIds ? "partCategories" : "vehicleSegments-motorcycle")?.focus();
       return;
     }
+    const normalizedGstin = normalizeGstin(form.gstNumber);
+    if (normalizedGstin && !isWellFormedGstin(normalizedGstin)) {
+      setError("Enter a valid 15-character GSTIN");
+      return;
+    }
     setLoading(true);
 
     try {
       const res = await fetch("/api/vendors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, categoryIds, vehicleSegments, createPortalAccess: createPortal }),
+        body: JSON.stringify({ ...form, gstNumber: normalizedGstin, categoryIds, vehicleSegments, createPortalAccess: createPortal }),
       });
 
       const data = await res.json();
@@ -157,12 +163,12 @@ export default function NewVendorPage() {
               />
             </div>
             <div>
-              <label className={labelClass}>GST Number</label>
+              <label className={labelClass}>GSTIN (Optional)</label>
               <input
                 className={`${inputClass} font-mono`}
                 value={form.gstNumber}
-                onChange={(e) => set("gstNumber", e.target.value.toUpperCase())}
-                placeholder="27AABCU9603R1ZX"
+                onChange={(e) => set("gstNumber", e.target.value.toUpperCase().replace(/\s/g, ""))}
+                placeholder="GSTIN (Optional)"
                 maxLength={15}
               />
             </div>

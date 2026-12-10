@@ -3,6 +3,8 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { InvoiceView } from "@/components/invoice/invoice-view";
+import { normalizeInvoiceForView } from "@/lib/invoicing/normalize-invoice";
+import { getSellerInvoiceInfo } from "@/lib/tax/seller-state";
 
 export default async function InvoiceDetailPage(props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -12,35 +14,38 @@ export default async function InvoiceDetailPage(props: { params: Promise<{ id: s
   // A DEALER login with no Dealer row is a broken account; show 404 rather than a blank page.
   if (!dealer) notFound();
 
-  const invoice = await prisma.invoice.findUnique({
-    where: { id: params.id },
-    include: {
-      order: {
-        include: {
-          items: { include: { product: { include: { category: true } } } },
+  const [invoice, seller] = await Promise.all([
+    prisma.invoice.findUnique({
+      where: { id: params.id },
+      include: {
+        order: {
+          include: {
+            items: { include: { product: { include: { category: true } } } },
+            payments: { orderBy: { createdAt: "desc" } },
+            paymentSubmissions: {
+              where: { status: "VERIFIED" },
+              orderBy: { verifiedAt: "desc" },
+              take: 1,
+            },
+          },
         },
+        dealer: { include: { user: true } },
       },
-      dealer: { include: { user: true } },
-    },
-  });
+    }),
+    getSellerInvoiceInfo(),
+  ]);
 
   if (!invoice || invoice.dealerId !== dealer.id) notFound();
 
-  const billTo = {
-    name: invoice.dealer!.companyName,
-    subName: invoice.dealer!.ownerName,
-    address: invoice.dealer!.address ?? "",
-    city: invoice.dealer!.city,
-    state: invoice.dealer!.state,
-    pincode: invoice.dealer!.pincode ?? "",
-    // The GSTIN frozen on the invoice when it was issued (verified only).
-    gstNumber: invoice.buyerGstin,
-    phone: invoice.dealer!.phone,
-  };
+  const normalizedInvoice = normalizeInvoiceForView(invoice);
 
   return (
-    <div>
-      <InvoiceView invoice={JSON.parse(JSON.stringify({ ...invoice, billTo }))} />
-    </div>
+    <InvoiceView
+      invoice={normalizedInvoice}
+      seller={seller}
+      orderHref={`/dealer/orders/${invoice.orderId}`}
+      backHref="/dealer/invoices"
+      backLabel="Back to Invoices"
+    />
   );
 }

@@ -115,7 +115,7 @@ function ReviewForm({ app }: { app: VendorApplication }) {
               <Row label="Business" value={app.business.businessName} />
               <Row label="Type" value={BUSINESS_TYPES.find((t) => t.value === app.business!.businessType)?.label ?? app.business.businessType} />
               <Row label="PAN" value={app.business.pan} mono />
-              <Row label="GSTIN" value={app.business.gstin || "Not GST-registered"} mono={!!app.business.gstin} />
+              <Row label="GSTIN" value={app.business.gstin || "Not provided"} mono={!!app.business.gstin} />
               <Row label="Address" value={`${app.business.address}, ${app.business.city}, ${app.business.state} ${app.business.pincode}`} />
             </>
           ) : (

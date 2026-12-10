@@ -10,8 +10,8 @@ import { validateNewPassword } from "@/lib/auth/password-policy";
 import { getClientIP } from "@/lib/auth/middleware";
 import { normalizeIndianMobile } from "@/lib/phone";
 import { Prisma } from "@prisma/client";
-import { isWellFormedGstin } from "@/lib/gst/gstin";
-import { checkDealerGstin, GSTIN_REQUIRED_MESSAGE } from "@/lib/gst/dealer-gstin";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
+import { checkDealerGstin } from "@/lib/gst/dealer-gstin";
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const AADHAAR_REGEX = /^[0-9]{12}$/;
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
   const email = str(body.email, 254).toLowerCase();
   const password = typeof body.password === "string" ? body.password : "";
   const companyName = str(body.companyName, 150);
-  const gstNumber = str(body.gstNumber, 20).replace(/\s/g, "").toUpperCase();
+  const gstNumber = normalizeGstin(str(body.gstNumber, 20));
   const panNumber = str(body.panNumber, 10).toUpperCase();
   const aadhaarNumber = str(body.aadhaarNumber, 12);
   const ownerName = str(body.ownerName, 100);
@@ -58,13 +58,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Name, email and password are required" }, { status: 400 });
   }
 
-  // This route registers dealers, i.e. B2B accounts: a GSTIN is mandatory
-  // (retail buyers without one use the Customer sign-up,
-  // /api/auth/customer/register, and become B2C).
-  if (!gstNumber) {
-    return NextResponse.json({ error: GSTIN_REQUIRED_MESSAGE }, { status: 400 });
-  }
-  if (!isWellFormedGstin(gstNumber)) {
+  // GSTIN is optional for dealer accounts; validate format/checksum only when entered.
+  if (gstNumber && !isWellFormedGstin(gstNumber)) {
     return NextResponse.json({ error: "Invalid GST number" }, { status: 400 });
   }
   if (!companyName || !ownerName || !phone || !state || !city) {
@@ -104,8 +99,10 @@ export async function POST(req: NextRequest) {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) return NextResponse.json({ error: "Email already registered" }, { status: 409 });
 
-  const existingGST = await prisma.dealer.findUnique({ where: { gstNumber } });
-  if (existingGST) return NextResponse.json({ error: "GST number already registered" }, { status: 409 });
+  if (gstNumber) {
+    const existingGST = await prisma.dealer.findUnique({ where: { gstNumber } });
+    if (existingGST) return NextResponse.json({ error: "GST number already registered" }, { status: 409 });
+  }
 
   if (normalizedMobile) {
     const existingMobile = await prisma.user.findUnique({ where: { mobileNumber: normalizedMobile } });

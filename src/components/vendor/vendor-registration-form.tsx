@@ -6,6 +6,7 @@ import { CheckCircle } from "lucide-react";
 import { Field, FormGrid, Input, Select, Textarea } from "@/components/ui/field";
 import { PartCategoryPicker } from "@/components/catalog/part-category-picker";
 import { VehicleSegmentPicker } from "@/components/catalog/vehicle-segment-picker";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 import { cn } from "@/lib/utils";
 
 const INDIAN_STATES = [
@@ -35,7 +36,7 @@ export function VendorRegistrationForm() {
   });
   const [categoryIds, setCategoryIds] = useState<string[]>([]);
   const [vehicleSegments, setVehicleSegments] = useState<string[]>([]);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<"categoryIds" | "vehicleSegments" | "confirmPassword", string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<"categoryIds" | "vehicleSegments" | "confirmPassword" | "gstNumber", string>>>({});
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [userId, setUserId] = useState("");
@@ -55,9 +56,11 @@ export function VendorRegistrationForm() {
     if (form.password !== form.confirmPassword) errs.confirmPassword = "Passwords do not match";
     if (categoryIds.length === 0) errs.categoryIds = "Select at least one category you manufacture or supply";
     if (vehicleSegments.length === 0) errs.vehicleSegments = "Select at least one vehicle segment";
+    const normalizedGstin = normalizeGstin(form.gstNumber);
+    if (normalizedGstin && !isWellFormedGstin(normalizedGstin)) errs.gstNumber = "Enter a valid 15-character GSTIN";
     setFieldErrors(errs);
     if (Object.keys(errs).length) {
-      const first = errs.confirmPassword ? "confirmPassword" : errs.categoryIds ? "partCategories" : "vehicleSegments-motorcycle";
+      const first = errs.confirmPassword ? "confirmPassword" : errs.categoryIds ? "partCategories" : errs.vehicleSegments ? "vehicleSegments-motorcycle" : "gstNumber";
       focusFirstInvalid(first);
       return;
     }
@@ -78,7 +81,7 @@ export function VendorRegistrationForm() {
       if (form.companyAddress) body.companyAddress = form.companyAddress;
       if (form.shopAddress) body.shopAddress = form.shopAddress;
       if (form.pincode) body.pincode = form.pincode;
-      if (form.gstNumber) body.gstNumber = form.gstNumber.toUpperCase();
+      if (normalizedGstin) body.gstNumber = normalizedGstin;
       if (form.panNumber) body.panNumber = form.panNumber.toUpperCase();
       if (form.aadhaarNumber) body.aadhaarNumber = form.aadhaarNumber;
       if (form.website) body.website = form.website;
@@ -228,8 +231,8 @@ export function VendorRegistrationForm() {
 
         <Section title="Tax & identity" description="Optional now; speeds up approval.">
           <FormGrid columns={3}>
-            <Field label="GST number" name="gstNumber">
-              <Input className="font-mono" value={form.gstNumber} onChange={(e) => set("gstNumber", e.target.value.toUpperCase())} placeholder="22AAAAA0000A1Z5" maxLength={15} />
+            <Field label="GSTIN (Optional)" name="gstNumber" error={fieldErrors.gstNumber}>
+              <Input className="font-mono" value={form.gstNumber} onChange={(e) => { set("gstNumber", e.target.value.toUpperCase().replace(/\s/g, "")); setFieldErrors((f) => ({ ...f, gstNumber: undefined })); }} placeholder="GSTIN (Optional)" maxLength={15} />
             </Field>
             <Field label="PAN" name="panNumber">
               <Input className="font-mono" value={form.panNumber} onChange={(e) => set("panNumber", e.target.value.toUpperCase())} placeholder="AAAAA0000A" maxLength={10} />

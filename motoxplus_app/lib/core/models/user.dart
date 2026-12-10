@@ -37,7 +37,7 @@ class Dealer {
   final String city;
   final String address;
   final String pincode;
-  final String gstNumber;
+  final String? gstNumber;
   final String status;
   final double creditLimit;
 
@@ -50,7 +50,7 @@ class Dealer {
     required this.city,
     required this.address,
     required this.pincode,
-    required this.gstNumber,
+    this.gstNumber,
     required this.status,
     required this.creditLimit,
   });
@@ -64,7 +64,7 @@ class Dealer {
         city: j['city'] as String,
         address: j['address'] as String,
         pincode: j['pincode'] as String,
-        gstNumber: j['gstNumber'] as String,
+        gstNumber: j['gstNumber'] as String?,
         status: j['status'] as String,
         creditLimit: (j['creditLimit'] as num?)?.toDouble() ?? 0,
       );

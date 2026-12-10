@@ -22,8 +22,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
   const { gstNumber, address, pincode, creditLimit, password } = await req.json();
 
-  if (!gstNumber || !address || !pincode || !password) {
-    return NextResponse.json({ error: "GST number, address, pincode and password are required" }, { status: 400 });
+  if (!address || !pincode || !password) {
+    return NextResponse.json({ error: "Address, pincode and password are required" }, { status: 400 });
   }
 
   const existingUser = await prisma.user.findUnique({ where: { email: lead.email } });
@@ -31,12 +31,14 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     return NextResponse.json({ error: "A user with this email already exists" }, { status: 409 });
   }
 
-  // Same B2B rule as self-registration: the GSTIN must be well-formed and not
-  // unregistered/inactive on the GST registry; unreachable registry = PENDING.
-  const gst = await checkDealerGstin(typeof gstNumber === "string" ? gstNumber : "");
+  // Optional GSTIN: when supplied, must be well-formed and not unregistered/inactive
+  // on the GST registry; unreachable registry = PENDING.
+  const gst = await checkDealerGstin(typeof gstNumber === "string" ? gstNumber : null);
   if (!gst.ok) return NextResponse.json({ error: gst.error }, { status: gst.status });
-  const existingGST = await prisma.dealer.findUnique({ where: { gstNumber: gst.gstin } });
-  if (existingGST) return NextResponse.json({ error: "GST number already registered" }, { status: 409 });
+  if (gst.gstin) {
+    const existingGST = await prisma.dealer.findUnique({ where: { gstNumber: gst.gstin } });
+    if (existingGST) return NextResponse.json({ error: "GST number already registered" }, { status: 409 });
+  }
 
   const hashedPassword = await bcrypt.hash(password, 12);
 
