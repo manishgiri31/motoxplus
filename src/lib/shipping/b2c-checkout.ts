@@ -116,6 +116,8 @@ export type B2CShippingQuote = {
   ok: true;
   /** Order.pickupLocationName — null means the configured MotoXPlus location. */
   pickupLocationName: string | null;
+  originPincode: string | null;
+  weightKg: number;
   orderTotal: number;
   shippingCost: number;
   grandTotal: number;
@@ -137,10 +139,12 @@ export async function quoteB2CShipping(params: {
   orderTotal: number;
   deliveryPincode: string;
   paymentMode: "Prepaid" | "COD";
+  /** Amount collected by courier on delivery (defaults to orderTotal when COD; 80% for ADVANCE_20). */
+  codAmount?: number;
   /** Dealer (B2B) orders use the same per-order Delhivery quote; defaults to B2C. */
   channel?: "B2C" | "B2B";
 }): Promise<B2CShippingQuote | B2CCheckoutError> {
-  const { lines, orderTotal, deliveryPincode, paymentMode, channel = "B2C" } = params;
+  const { lines, orderTotal, deliveryPincode, paymentMode, codAmount, channel = "B2C" } = params;
 
   // One order = one Delhivery shipment = one pickup location (vendor items need that vendor's ACTIVE warehouse).
   const pickup = await resolveCheckoutPickup(channel, lines);
@@ -148,10 +152,11 @@ export async function quoteB2CShipping(params: {
     return { ok: false, status: 409, code: pickup.code, error: pickup.error, productIds: pickup.productIds };
   }
 
-  const base = { pickupLocationName: pickup.pickupLocationName, orderTotal };
+  const weightKg = calculateOrderWeight(lines);
+  const base = { pickupLocationName: pickup.pickupLocationName, weightKg, orderTotal };
 
   if (orderTotal >= FREE_DELIVERY_THRESHOLD) {
-    return { ok: true, ...base, shippingCost: 0, grandTotal: orderTotal, freeDelivery: true, source: "free" };
+    return { ok: true, ...base, originPincode: null, shippingCost: 0, grandTotal: orderTotal, freeDelivery: true, source: "free" };
   }
 
   const originPincode = await resolveOriginPincode(pickup.pickupLocationName);
@@ -162,10 +167,10 @@ export async function quoteB2CShipping(params: {
   const rate = await calculateShippingRate({
     originPincode,
     destinationPincode: deliveryPincode,
-    weightKg: calculateOrderWeight(lines),
+    weightKg,
     paymentMode,
-    // The rate's COD input is the order total; the shipping share is added after.
-    codAmount: paymentMode === "COD" ? orderTotal : 0,
+    // The rate's COD input is the balance collected on delivery; the shipping share is added after.
+    codAmount: paymentMode === "COD" ? (codAmount ?? orderTotal) : 0,
   });
   if (rate.source === "default") {
     return {
@@ -180,6 +185,7 @@ export async function quoteB2CShipping(params: {
   return {
     ok: true,
     ...base,
+    originPincode,
     shippingCost,
     grandTotal: roundToPaise(orderTotal + shippingCost),
     freeDelivery: false,

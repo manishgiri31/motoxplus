@@ -4,6 +4,7 @@ import { getDelhiveryConfig, toDelhiveryChannel, type DelhiveryChannel } from ".
 import { prisma } from "@/lib/prisma";
 import { roundToPaise } from "@/lib/utils";
 import { resolveShipmentOrigin, type ShipmentOrigin } from "./pickup-location";
+import { calculateOrderWeight } from "./weight";
 import type {
   DelhiveryCreateShipmentRequest,
   DelhiveryCreateShipmentResponse,
@@ -243,10 +244,7 @@ async function createShipmentLocked(
     throw new Error(`Order ${orderId} has no shipping address/pincode/phone/city/state/name and dealer has none on file — cannot create shipment`);
   }
 
-  const totalWeight = order.items.reduce((sum, item) => {
-    const w = item.product.packageWeight ?? item.product.weight ?? 0.5;
-    return sum + w * item.quantity;
-  }, 0);
+  const totalWeight = calculateOrderWeight(order.items);
 
   // payment_mode / cod_amount track what is still owed AT DELIVERY, not the
   // paymentType label:

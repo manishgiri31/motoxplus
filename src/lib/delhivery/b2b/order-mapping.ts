@@ -1,4 +1,5 @@
 import { getB2bConfig } from "./config";
+import { MIN_ORDER_WEIGHT_KG } from "../weight";
 import type { B2bManifestInput, B2bShipmentDetail } from "./manifest";
 
 /**
@@ -45,7 +46,8 @@ export function buildB2bManifestInput(facts: B2bOrderFacts): B2bManifestInput {
   const codAmount = toPaise(Math.max(0, facts.amountDue));
   const isCod = codAmount > 0;
 
-  const totalKg = facts.items.reduce((sum, i) => sum + i.weightKg * i.quantity, 0);
+  const rawKg = facts.items.reduce((sum, i) => sum + i.weightKg * i.quantity, 0);
+  const totalKg = Math.max(MIN_ORDER_WEIGHT_KG, rawKg);
   const weightGrams = Math.max(1, Math.round(totalKg * 1000));
 
   const description = facts.items

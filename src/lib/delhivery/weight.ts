@@ -3,8 +3,10 @@
 
 /** Delhivery's volumetric divisor: volumetric kg = L × W × H (cm) ÷ 5000. */
 export const VOLUMETRIC_DIVISOR = 5000;
-/** Only used when a product has neither a weight nor a size. Backfill should leave no product here. */
-export const DEFAULT_ITEM_WEIGHT_KG = 0.5;
+/** Per-unit fallback (50g) when a product has neither packageWeight nor weight set. */
+export const UNKNOWN_ITEM_WEIGHT_KG = 0.05;
+/** Order-level minimum chargeable weight (500g surface slab), never applied per item. */
+export const MIN_ORDER_WEIGHT_KG = 0.5;
 
 export interface ShippingDimensionsInput {
   packageWeight?: number | null;
@@ -19,7 +21,7 @@ export interface ShippingDimensionsInput {
  * volumetric weight (L × W × H cm ÷ 5000). Size is only used when all three sides are set.
  */
 export function itemChargeableWeightKg(product: ShippingDimensionsInput): number {
-  const actual = product.packageWeight ?? product.weight ?? DEFAULT_ITEM_WEIGHT_KG;
+  const actual = product.packageWeight ?? product.weight ?? UNKNOWN_ITEM_WEIGHT_KG;
   const { packageLength: l, packageWidth: w, packageHeight: h } = product;
   if (l && w && h) {
     const volumetric = (l * w * h) / VOLUMETRIC_DIVISOR;
@@ -38,5 +40,5 @@ export function calculateOrderWeight(
   for (const item of items) {
     total += itemChargeableWeightKg(item.product) * item.quantity;
   }
-  return Math.max(0.5, total);
+  return Math.max(MIN_ORDER_WEIGHT_KG, total);
 }

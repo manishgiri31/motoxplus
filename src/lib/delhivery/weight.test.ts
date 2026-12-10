@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { calculateOrderWeight, itemChargeableWeightKg } from "./weight";
+import {
+  calculateOrderWeight,
+  itemChargeableWeightKg,
+  MIN_ORDER_WEIGHT_KG,
+  UNKNOWN_ITEM_WEIGHT_KG,
+} from "./weight";
 
 describe("itemChargeableWeightKg", () => {
   it("uses actual weight when it is heavier than the volumetric weight", () => {
@@ -16,9 +21,10 @@ describe("itemChargeableWeightKg", () => {
     expect(itemChargeableWeightKg({ packageWeight: 0.2, packageLength: 40, packageWidth: 30, packageHeight: null })).toBe(0.2);
   });
 
-  it("falls back to the legacy weight field, then to 0.5 kg, when packageWeight is missing", () => {
+  it("falls back to the legacy weight field, then to UNKNOWN_ITEM_WEIGHT_KG (50g), when packageWeight is missing", () => {
     expect(itemChargeableWeightKg({ weight: 1.5 })).toBe(1.5);
-    expect(itemChargeableWeightKg({})).toBe(0.5);
+    expect(itemChargeableWeightKg({})).toBe(UNKNOWN_ITEM_WEIGHT_KG);
+    expect(UNKNOWN_ITEM_WEIGHT_KG).toBe(0.05);
   });
 });
 
@@ -31,12 +37,16 @@ describe("calculateOrderWeight", () => {
     expect(total).toBeCloseTo(2.75);
   });
 
-  it("never returns less than the 0.5 kg slab minimum", () => {
-    expect(calculateOrderWeight([{ quantity: 1, product: { packageWeight: 0.1 } }])).toBe(0.5);
+  it("applies the 0.5 kg minimum slab at the order level, not per item", () => {
+    expect(calculateOrderWeight([{ quantity: 1, product: { packageWeight: 0.1 } }])).toBe(MIN_ORDER_WEIGHT_KG);
+    // 10 unweighed small items = 10 × 0.05 kg = 0.5 kg (not 5.0 kg)
+    expect(calculateOrderWeight([{ quantity: 10, product: {} }])).toBe(0.5);
+    // 20 unweighed small items = 20 × 0.05 kg = 1.0 kg
+    expect(calculateOrderWeight([{ quantity: 20, product: {} }])).toBeCloseTo(1.0);
   });
 
   it("does not silently under-charge a bulky item that has no weight entered", () => {
-    // Volumetric 4.8 kg must win over the 0.5 kg default.
+    // Volumetric 4.8 kg must win over the 50g default.
     expect(
       calculateOrderWeight([
         { quantity: 1, product: { packageLength: 40, packageWidth: 30, packageHeight: 20 } },

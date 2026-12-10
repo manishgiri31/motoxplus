@@ -17,9 +17,18 @@ interface AuthPageLayoutProps {
 // 84px of padding, so the mark is cropped by positioning the full image inside
 // an overflow-hidden box whose aspect matches the mark's bounding box
 // (x 400–1085, y 270–690 of the source).
-function BrandMark({ className = "h-11" }: { className?: string }) {
+function BrandMark({ className = "h-11", fallbackHeight = 44 }: { className?: string; fallbackHeight?: number }) {
   return (
-    <span className={`relative block aspect-[685/420] overflow-hidden ${className}`}>
+    <span
+      className={`relative block aspect-[685/420] overflow-hidden ${className}`}
+      style={{
+        position: "relative",
+        display: "block",
+        height: fallbackHeight,
+        width: Math.round((fallbackHeight * 685) / 420),
+        overflow: "hidden",
+      }}
+    >
       <Image
         src="/motoxplus/logo.png"
         alt="MOTOXPLUS India"
@@ -27,7 +36,7 @@ function BrandMark({ className = "h-11" }: { className?: string }) {
         height={1024}
         priority
         className="absolute max-w-none"
-        style={{ width: "224.2%", left: "-58.4%", top: "-64.3%" }}
+        style={{ position: "absolute", width: "224.2%", height: "auto", maxWidth: "none", left: "-58.4%", top: "-64.3%" }}
       />
     </span>
   );
@@ -46,7 +55,7 @@ export function AuthPageLayout({ children, heading = "Parts, pricing and paperwo
         <div className="bp-grid pointer-events-none absolute inset-0 [mask-image:linear-gradient(to_bottom,black,transparent_85%)]" aria-hidden />
         <div className="sticky top-0 flex h-screen flex-col justify-between p-12 xl:p-14">
           <Link href="/" aria-label="MOTOXPLUS India — home" className="w-fit rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--focus-ring)]">
-            <BrandMark className="h-12" />
+            <BrandMark className="h-12" fallbackHeight={48} />
           </Link>
 
           <div className="max-w-[420px]">
@@ -80,7 +89,7 @@ export function AuthPageLayout({ children, heading = "Parts, pricing and paperwo
       <main className="flex min-h-screen flex-col">
         <header className="flex items-center justify-between px-5 py-5 sm:px-8 lg:justify-end lg:px-12 lg:py-7">
           <Link href="/" aria-label="MOTOXPLUS India — home" className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--focus-ring)] lg:hidden">
-            <BrandMark className="h-9" />
+            <BrandMark className="h-9" fallbackHeight={36} />
           </Link>
           <Link href="/" className="inline-flex items-center gap-1.5 text-14 text-[var(--muted)] transition-colors hover:text-[var(--ink)]">
             <ArrowLeft size={14} aria-hidden /> Back to site

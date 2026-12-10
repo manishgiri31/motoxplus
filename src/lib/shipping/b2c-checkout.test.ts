@@ -91,6 +91,8 @@ describe("quoteB2CShipping", () => {
     expect(q).toEqual({
       ok: true,
       pickupLocationName: "MOTOXPLUS-MAIN",
+      originPincode: null,
+      weightKg: 6,
       orderTotal: 25000,
       shippingCost: 0,
       grandTotal: 25000,
@@ -105,6 +107,8 @@ describe("quoteB2CShipping", () => {
     expect(q).toEqual({
       ok: true,
       pickupLocationName: "MOTOXPLUS-MAIN",
+      originPincode: "110045",
+      weightKg: 6,
       orderTotal: 24999.99,
       shippingCost: 87.4,
       grandTotal: 25087.39,

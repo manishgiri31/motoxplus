@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isPlaceholderEmail } from "@/lib/phone";
+import { itemChargeableWeightKg } from "../weight";
 import { submitB2bManifest } from "./manifest";
 import { buildB2bManifestInput, b2bBoxCount, type B2bOrderFacts } from "./order-mapping";
 
@@ -55,7 +56,7 @@ export function orderToB2bFacts(order: B2bOrder): B2bOrderFacts {
     items: order.items.map((i) => ({
       name: i.product.name,
       quantity: i.quantity,
-      weightKg: i.product.packageWeight ?? i.product.weight ?? 0.5,
+      weightKg: itemChargeableWeightKg(i.product),
     })),
   };
 }

@@ -1,22 +1,49 @@
 import { delhiveryFetch } from "./client";
+import { DelhiveryConfigError } from "./errors";
 import { prisma } from "@/lib/prisma";
 import type { DelhiveryRateResponse, RateInput, RateResult } from "./types";
+
+/**
+ * DB rate_slab fallback is disallowed in production by default so a broken
+ * Delhivery config/API fails closed with 503 rather than silently charging
+ * stale slab estimates. Override explicitly with ALLOW_RATE_SLAB_FALLBACK.
+ */
+export function isRateSlabFallbackAllowed(): boolean {
+  const flag = process.env.ALLOW_RATE_SLAB_FALLBACK?.trim().toLowerCase();
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  return process.env.NODE_ENV !== "production";
+}
 
 export async function calculateShippingRate(input: RateInput): Promise<RateResult> {
   // 1. Try Delhivery live rate API
   try {
     const result = await fetchDelhiveryRate(input);
     if (result) return result;
-  } catch {
-    // fall through to slab calculation
+    console.error(
+      `[Delhivery rates] Empty/zero rate returned (${input.originPincode} -> ${input.destinationPincode}, ${input.weightKg}kg, ${input.paymentMode})`
+    );
+  } catch (err) {
+    const kind = err instanceof DelhiveryConfigError ? "Config error" : "API error";
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[Delhivery rates] ${kind} (${input.originPincode} -> ${input.destinationPincode}, ${input.weightKg}kg, ${input.paymentMode}): ${msg}`
+    );
   }
 
-  // 2. Fall back to DB rate slabs
-  try {
-    const result = await calculateFromSlabs(input);
-    if (result) return result;
-  } catch {
-    // fall through to default
+  // 2. Fall back to DB rate slabs only when allowed (off in production by default)
+  if (isRateSlabFallbackAllowed()) {
+    try {
+      const result = await calculateFromSlabs(input);
+      if (result) return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[Delhivery rates] DB slab fallback error: ${msg}`);
+    }
+  } else {
+    console.error(
+      `[Delhivery rates] Rate slab fallback blocked (NODE_ENV=${process.env.NODE_ENV}, ALLOW_RATE_SLAB_FALLBACK=${process.env.ALLOW_RATE_SLAB_FALLBACK ?? "unset"}) — returning unavailable`
+    );
   }
 
   // 3. Nothing could price this shipment. Callers treat source "default" as
@@ -36,6 +63,9 @@ async function fetchDelhiveryRate(input: RateInput): Promise<RateResult | null> 
     d_pin: input.destinationPincode,
     cgm: String(weightGrams),
     pt: input.paymentMode === "COD" ? "COD" : "Pre-paid",
+    ...(input.paymentMode === "COD" && input.codAmount && input.codAmount > 0
+      ? { cod: String(Math.round(input.codAmount)) }
+      : {}),
   });
 
   const rows = await delhiveryFetch<DelhiveryRateResponse[]>(
@@ -83,6 +113,7 @@ export {
   calculateOrderWeight,
   itemChargeableWeightKg,
   VOLUMETRIC_DIVISOR,
-  DEFAULT_ITEM_WEIGHT_KG,
+  UNKNOWN_ITEM_WEIGHT_KG,
+  MIN_ORDER_WEIGHT_KG,
   type ShippingDimensionsInput,
 } from "./weight";

@@ -21,6 +21,13 @@ interface FailedRow {
   error: string;
 }
 
+interface ImportWarning {
+  rowNumber: number;
+  sku: string;
+  productName: string;
+  warning: string;
+}
+
 interface ImportReport {
   filename: string;
   totalRows: number;
@@ -28,6 +35,7 @@ interface ImportReport {
   updated: number;
   failed: number;
   failedRows: FailedRow[];
+  warnings?: ImportWarning[];
 }
 
 export default function ProductImportPage() {
@@ -231,7 +239,7 @@ export default function ProductImportPage() {
               ))}
             </div>
             <p className="text-[var(--text-muted)] text-12 mt-2">
-              Category must match an existing category name exactly (case-insensitive). GST Rate: 0, 5, 12, 18, or 28. HSN Code: exactly 8 digits. Stock Status: In Stock, Few Left, or Out of Stock (defaults to In Stock if left blank).
+              Category must match an existing category name exactly (case-insensitive). GST Rate: 0, 5, 12, 18, or 28. HSN Code: exactly 8 digits. Stock Status: In Stock, Few Left, or Out of Stock (defaults to In Stock if left blank). Optional shipping columns: Weight (kg), Package Weight (kg), Length (cm), Width (cm), Height (cm) — rows missing weight trigger a warning.
             </p>
           </div>
 
@@ -319,6 +327,34 @@ export default function ProductImportPage() {
               <div className="text-[var(--text-muted)] text-xs mt-0.5">File: {report.filename}</div>
             </div>
           </div>
+
+          {/* Missing Weight Warnings */}
+          {report.warnings && report.warnings.length > 0 && (
+            <div className="glass-dark border border-amber-900/40 rounded-2xl overflow-hidden">
+              <div className="flex items-center gap-2 px-6 py-4 border-b border-amber-900/30 bg-amber-900/10">
+                <AlertTriangle size={16} className="text-amber-400 flex-shrink-0" />
+                <div>
+                  <div className="text-amber-300 font-bold text-sm">
+                    {report.warnings.length} imported product{report.warnings.length !== 1 ? "s" : ""} missing shipping weight
+                  </div>
+                  <div className="text-[var(--text-muted)] text-xs mt-0.5">
+                    Add Weight (kg) or Package Weight (kg) in Excel or edit the products so Delhivery quotes accurately.
+                  </div>
+                </div>
+              </div>
+              <div className="max-h-56 overflow-y-auto px-6 py-3 space-y-1.5 text-xs">
+                {report.warnings.map((w) => (
+                  <div key={`${w.rowNumber}-${w.sku}`} className="flex items-center justify-between gap-4 border-b border-[var(--border-color)] last:border-0 py-1.5">
+                    <span className="font-mono text-[var(--text-primary)]">
+                      Row {w.rowNumber} · {w.sku}
+                    </span>
+                    <span className="text-[var(--text-muted)] truncate flex-1">{w.productName}</span>
+                    <span className="text-amber-400 flex-shrink-0">Missing weight</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Failed Rows Table */}
           {report.failedRows.length > 0 && (

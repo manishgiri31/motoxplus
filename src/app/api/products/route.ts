@@ -32,6 +32,12 @@ const productSchema = z.object({
   hsnCode: z.string().length(8, "HSN code must be exactly 8 digits").regex(/^\d{8}$/, "HSN code must be 8 digits"),
   moq: z.number().min(1).default(1),
   stockStatus: z.enum(["IN_STOCK", "FEW_LEFT", "OUT_OF_STOCK"]).default("IN_STOCK"),
+  // Shipping dimensions (kg / cm)
+  weight: z.number().positive().nullable().optional(),
+  packageWeight: z.number().positive().nullable().optional(),
+  packageLength: z.number().positive().nullable().optional(),
+  packageWidth: z.number().positive().nullable().optional(),
+  packageHeight: z.number().positive().nullable().optional(),
   // Product identity
   brand: z.string().default("MOTOXPLUS"),
   oemNumber: z.string().optional(),

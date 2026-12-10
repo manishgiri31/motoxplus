@@ -65,6 +65,12 @@ export function ProductForm({ categories, product }: Props) {
     // Inventory
     moq: product?.moq?.toString() || "10",
     stockStatus: product?.stockStatus || "IN_STOCK",
+    // Shipping Weight & Dimensions
+    weight: product?.weight?.toString() || "",
+    packageWeight: product?.packageWeight?.toString() || "",
+    packageLength: product?.packageLength?.toString() || "",
+    packageWidth: product?.packageWidth?.toString() || "",
+    packageHeight: product?.packageHeight?.toString() || "",
     // Product Identity
     brand: product?.brand || "MOTOXPLUS",
     warranty: product?.warranty || "No Warranty",
@@ -100,6 +106,25 @@ export function ProductForm({ categories, product }: Props) {
     }));
     const deletedImageKeys = imgRef.current?.getDeletedKeys() ?? [];
 
+    const toPositiveOrNull = (raw: string) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return isEdit ? null : undefined;
+      const num = parseFloat(trimmed);
+      return Number.isFinite(num) && num > 0 ? num : NaN;
+    };
+
+    const weight = toPositiveOrNull(form.weight);
+    const packageWeight = toPositiveOrNull(form.packageWeight);
+    const packageLength = toPositiveOrNull(form.packageLength);
+    const packageWidth = toPositiveOrNull(form.packageWidth);
+    const packageHeight = toPositiveOrNull(form.packageHeight);
+
+    if ([weight, packageWeight, packageLength, packageWidth, packageHeight].some((v) => typeof v === "number" && Number.isNaN(v))) {
+      setErrorMsg("Weight and package dimensions must be positive numbers.");
+      setStatus("error");
+      return;
+    }
+
     const payload = {
       name: form.name,
       sku: form.sku || undefined,
@@ -114,6 +139,11 @@ export function ProductForm({ categories, product }: Props) {
       hsnCode: form.hsnCode,
       moq: parseInt(form.moq),
       stockStatus: form.stockStatus,
+      weight,
+      packageWeight,
+      packageLength,
+      packageWidth,
+      packageHeight,
       brand: form.brand,
       warranty: form.warranty,
       countryOfOrigin: form.countryOfOrigin,
@@ -353,6 +383,84 @@ export function ProductForm({ categories, product }: Props) {
             <select required value={form.stockStatus} onChange={(e) => set("stockStatus", e.target.value)} className={INPUT}>
               {PRODUCT_STOCK_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Shipping Weight & Dimensions ── */}
+      <div className={SECTION}>
+        <div className={SECTION_TITLE}>
+          <span className="w-1 h-4 bg-[var(--accent)] rounded-full inline-block" />
+          Shipping Weight &amp; Dimensions
+        </div>
+        {!form.packageWeight.trim() && !form.weight.trim() && (
+          <div className="flex items-start gap-2 rounded-xl bg-amber-900/15 border border-amber-900/30 px-4 py-2.5 text-amber-400 text-xs">
+            <span>!</span>
+            <span>No shipping weight entered — checkout shipping rates will fall back to 50g per unit until weight is set.</span>
+          </div>
+        )}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className={LABEL}>Package Weight (kg) — preferred for shipping</label>
+            <input
+              type="number"
+              step="0.001"
+              min="0.001"
+              value={form.packageWeight}
+              onChange={(e) => set("packageWeight", e.target.value)}
+              className={INPUT}
+              placeholder="e.g. 0.05 (50g) or 0.5"
+            />
+          </div>
+          <div>
+            <label className={LABEL}>Item Weight (kg) — fallback if package weight blank</label>
+            <input
+              type="number"
+              step="0.001"
+              min="0.001"
+              value={form.weight}
+              onChange={(e) => set("weight", e.target.value)}
+              className={INPUT}
+              placeholder="e.g. 0.01 (10g)"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className={LABEL}>Package Length (cm)</label>
+            <input
+              type="number"
+              step="0.1"
+              min="0.1"
+              value={form.packageLength}
+              onChange={(e) => set("packageLength", e.target.value)}
+              className={INPUT}
+              placeholder="e.g. 15"
+            />
+          </div>
+          <div>
+            <label className={LABEL}>Package Width (cm)</label>
+            <input
+              type="number"
+              step="0.1"
+              min="0.1"
+              value={form.packageWidth}
+              onChange={(e) => set("packageWidth", e.target.value)}
+              className={INPUT}
+              placeholder="e.g. 10"
+            />
+          </div>
+          <div>
+            <label className={LABEL}>Package Height (cm)</label>
+            <input
+              type="number"
+              step="0.1"
+              min="0.1"
+              value={form.packageHeight}
+              onChange={(e) => set("packageHeight", e.target.value)}
+              className={INPUT}
+              placeholder="e.g. 5"
+            />
           </div>
         </div>
       </div>
