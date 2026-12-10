@@ -109,7 +109,7 @@ jobs:
 
             echo ""
             echo "===== Build ====="
-            npm run build
+            NODE_OPTIONS="--max-old-space-size=1536" npm run build
 
             echo ""
             echo "===== Reload PM2 ====="

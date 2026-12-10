@@ -371,7 +371,7 @@ jobs:
             # 7. Build
             # ---------------------------------------------------------------
             step "Building application"
-            npm run build
+            NODE_OPTIONS="--max-old-space-size=1536" npm run build
 
             # ---------------------------------------------------------------
             # 8. Reload the process manager
