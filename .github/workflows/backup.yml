@@ -57,7 +57,6 @@ jobs:
           port: ${{ secrets.VPS_PORT }}
           timeout: 25m
           command_timeout: 25m
-          script_stop: true
           script: |
             set -euo pipefail
 
@@ -83,17 +82,17 @@ jobs:
               sudo apt-get install -y -qq postgresql-client
             }
             command -v aws >/dev/null 2>&1 || {
-              echo "===== Installing awscli ====="
+              echo "===== Installing AWS CLI v2 ====="
               sudo apt-get update -y -qq
-              sudo apt-get install -y -qq awscli
+              sudo apt-get install -y -qq curl unzip
+              curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o /tmp/awscliv2.zip
+              unzip -q -o /tmp/awscliv2.zip -d /tmp
+              sudo /tmp/aws/install --update
+              rm -rf /tmp/aws /tmp/awscliv2.zip
             }
 
             echo ""
             echo "===== Dumping database (custom format, compressed) ====="
-            # --format=custom produces a compressed, structured archive that
-            # pg_restore can inspect/validate. The previous --format=plain
-            # (piped through gzip) cannot be verified this way at all — pg_restore
-            # only understands custom/directory/tar archives, not plain SQL text.
             pg_dump --no-owner --no-privileges --format=custom --file="$LOCAL_PATH" "$DATABASE_URL"
 
             SIZE_BYTES=$(stat -c%s "$LOCAL_PATH")
@@ -105,9 +104,6 @@ jobs:
 
             echo ""
             echo "===== Verifying archive integrity (pg_restore --list) ====="
-            # Parses the archive's table of contents without touching any live
-            # database. A truncated/corrupt archive fails here, before it is
-            # ever uploaded.
             if ! pg_restore --list "$LOCAL_PATH" > /dev/null; then
               echo "::error::Backup archive failed integrity check (pg_restore --list) — not uploading"
               exit 1
@@ -124,6 +120,9 @@ jobs:
             echo "===== Uploading to Cloudflare R2 ====="
             export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
             export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+            export AWS_DEFAULT_REGION="auto"
+            export AWS_REQUEST_CHECKSUM_CALCULATION="when_required"
+            export AWS_RESPONSE_CHECKSUM_VALIDATION="when_required"
             R2_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
             aws s3 cp "$LOCAL_PATH" "s3://${R2_BUCKET_NAME}/db-backups/${FILENAME}" \
@@ -146,10 +145,6 @@ jobs:
 
             echo ""
             echo "===== Verifying checksum (download-and-compare) ====="
-            # ETag is not a reliable checksum once multipart upload kicks in —
-            # it becomes a hash-of-part-hashes rather than the file's own
-            # SHA-256. Downloading and re-hashing is slower but unambiguous and
-            # correct regardless of upload part size.
             VERIFY_PATH="/tmp/${FILENAME}.verify"
             aws s3 cp "s3://${R2_BUCKET_NAME}/db-backups/${FILENAME}" "$VERIFY_PATH" \
               --endpoint-url "$R2_ENDPOINT" --only-show-errors
