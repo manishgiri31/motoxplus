@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { validateVendorSupply, type VendorSupplyValidation } from "@/lib/catalog/part-categories";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 
 const ADMIN_ROLES = ["ADMIN", "SUPER_ADMIN"];
 
@@ -51,8 +52,25 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     supply = v;
   }
 
-  const exists = await prisma.vendor.findUnique({ where: { id: params.id }, select: { id: true } });
+  const exists = await prisma.vendor.findUnique({ where: { id: params.id }, select: { id: true, gstNumber: true } });
   if (!exists) return NextResponse.json({ error: "Vendor not found" }, { status: 404 });
+
+  let normalizedGstin: string | null | undefined = undefined;
+  if (gstNumber !== undefined) {
+    normalizedGstin = normalizeGstin(typeof gstNumber === "string" ? gstNumber : null);
+    if (normalizedGstin) {
+      if (!isWellFormedGstin(normalizedGstin)) {
+        return NextResponse.json({ error: "Invalid GST number" }, { status: 400 });
+      }
+      const gstConflict = await prisma.vendor.findFirst({
+        where: { gstNumber: normalizedGstin, id: { not: params.id } },
+        select: { id: true },
+      });
+      if (gstConflict) {
+        return NextResponse.json({ error: "GST number already registered" }, { status: 409 });
+      }
+    }
+  }
 
   const vendor = await prisma.vendor.update({
     where: { id: params.id },
@@ -65,7 +83,10 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       ...(ownerName && { ownerName }),
       ...(phone && { phone }),
       ...(category && { category }),
-      ...(gstNumber !== undefined && { gstNumber: gstNumber || null }),
+      ...(normalizedGstin !== undefined && {
+        gstNumber: normalizedGstin,
+        ...(normalizedGstin !== exists.gstNumber ? { gstVerified: false, gstVerifiedAt: null } : {}),
+      }),
       ...(panNumber !== undefined && { panNumber: panNumber || null }),
       ...(address && { address }),
       ...(city && { city }),

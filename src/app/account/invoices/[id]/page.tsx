@@ -3,6 +3,8 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { InvoiceView } from "@/components/invoice/invoice-view";
+import { normalizeInvoiceForView } from "@/lib/invoicing/normalize-invoice";
+import { getSellerInvoiceInfo } from "@/lib/tax/seller-state";
 
 export default async function AccountInvoiceDetailPage(props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -11,37 +13,38 @@ export default async function AccountInvoiceDetailPage(props: { params: Promise<
 
   if (!customer) notFound();
 
-  const invoice = await prisma.invoice.findUnique({
-    where: { id: params.id },
-    include: {
-      order: {
-        include: {
-          items: { include: { product: { include: { category: true } } } },
+  const [invoice, seller] = await Promise.all([
+    prisma.invoice.findUnique({
+      where: { id: params.id },
+      include: {
+        order: {
+          include: {
+            items: { include: { product: { include: { category: true } } } },
+            payments: { orderBy: { createdAt: "desc" } },
+            paymentSubmissions: {
+              where: { status: "VERIFIED" },
+              orderBy: { verifiedAt: "desc" },
+              take: 1,
+            },
+          },
         },
+        customer: { include: { user: true } },
       },
-      customer: { include: { user: true } },
-    },
-  });
+    }),
+    getSellerInvoiceInfo(),
+  ]);
 
   if (!invoice || invoice.customerId !== customer.id) notFound();
 
-  // B2C invoice — no GSTIN, no dealer company. Recipient comes straight off
-  // the order's own delivery fields (there's no "customer profile address",
-  // only wherever this particular order shipped to).
-  const billTo = {
-    name: invoice.order.deliveryName ?? invoice.customer!.user.name ?? "Customer",
-    subName: null,
-    address: invoice.order.shippingAddress ?? "",
-    city: invoice.order.deliveryCity ?? "",
-    state: invoice.order.deliveryState ?? "",
-    pincode: invoice.order.deliveryPincode ?? "",
-    gstNumber: null,
-    phone: invoice.order.deliveryPhone ?? "",
-  };
+  const normalizedInvoice = normalizeInvoiceForView(invoice);
 
   return (
-    <div>
-      <InvoiceView invoice={JSON.parse(JSON.stringify({ ...invoice, billTo }))} />
-    </div>
+    <InvoiceView
+      invoice={normalizedInvoice}
+      seller={seller}
+      orderHref={`/account/orders/${invoice.orderId}`}
+      backHref={`/account/orders/${invoice.orderId}`}
+      backLabel="Back to Order"
+    />
   );
 }

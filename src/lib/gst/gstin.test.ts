@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { gstinCheckChar, isWellFormedGstin, normalizeGstin } from "./gstin";
+import { z } from "zod";
+import {
+  gstinCheckChar,
+  isValidOptionalGstin,
+  isWellFormedGstin,
+  normalizeGstin,
+  optionalGstinSchema,
+} from "./gstin";
 
 describe("isWellFormedGstin", () => {
   it("accepts GSTINs with a correct check digit", () => {
@@ -23,9 +30,38 @@ describe("isWellFormedGstin", () => {
     expect(isWellFormedGstin("27aapfu0939f1zv")).toBe(false);
     expect(isWellFormedGstin("27AAPFU0939F1Z")).toBe(false);
     expect(isWellFormedGstin("")).toBe(false);
+    expect(isWellFormedGstin(null)).toBe(false);
+    expect(isWellFormedGstin(undefined)).toBe(false);
   });
 
-  it("normalizes spacing and case", () => {
+  it("normalizes spacing and case, and maps blank/null/undefined to null", () => {
     expect(normalizeGstin(" 27aapfu 0939f1zv ")).toBe("27AAPFU0939F1ZV");
+    expect(normalizeGstin("")).toBeNull();
+    expect(normalizeGstin("   ")).toBeNull();
+    expect(normalizeGstin(null)).toBeNull();
+    expect(normalizeGstin(undefined)).toBeNull();
+  });
+
+  it("validates optional GSTINs only when non-empty", () => {
+    expect(isValidOptionalGstin(null)).toBe(true);
+    expect(isValidOptionalGstin(undefined)).toBe(true);
+    expect(isValidOptionalGstin("")).toBe(true);
+    expect(isValidOptionalGstin("   ")).toBe(true);
+    expect(isValidOptionalGstin(" 27aapfu0939f1zv ")).toBe(true);
+    expect(isValidOptionalGstin("27AAPFU0939F1ZW")).toBe(false);
+    expect(isValidOptionalGstin("INVALID")).toBe(false);
+  });
+
+  it("parses optionalGstinSchema to null on empty/null/undefined/omitted and validates non-empty values", () => {
+    expect(optionalGstinSchema.parse(null)).toBeNull();
+    expect(optionalGstinSchema.parse(undefined)).toBeNull();
+    expect(optionalGstinSchema.parse("")).toBeNull();
+    expect(optionalGstinSchema.parse("   ")).toBeNull();
+    expect(optionalGstinSchema.parse(" 27aapfu 0939f1zv ")).toBe("27AAPFU0939F1ZV");
+    expect(optionalGstinSchema.safeParse("27AAPFU0939F1ZW").success).toBe(false);
+    const objSchema = z.object({ gst: optionalGstinSchema });
+    expect(objSchema.parse({}).gst).toBeNull();
+    expect(objSchema.parse({ gst: null }).gst).toBeNull();
+    expect(objSchema.parse({ gst: "  " }).gst).toBeNull();
   });
 });

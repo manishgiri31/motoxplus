@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { AuthAlert, AuthHeading, PasswordField, SelectField, TextAction, TextField } from "./auth-ui";
 import { evaluatePassword, PASSWORD_MAX_BYTES } from "@/lib/auth/password-policy";
 import { normalizeIndianMobile } from "@/lib/phone";
-import { isWellFormedGstin } from "@/lib/gst/gstin";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 
 const INDIAN_STATES = [
   "Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Delhi","Goa","Gujarat",
@@ -84,10 +84,9 @@ export function RegisterForm() {
     const e: Errors = {};
     if (!b.companyName.trim()) e.companyName = "Enter your company or shop name";
     if (!b.ownerName.trim()) e.ownerName = "Enter the proprietor or director's name";
-    // Dealer = B2B account: GSTIN required (the server also checks it live
-    // against the GST registry). Retail buyers sign up as a Customer instead.
-    if (!b.gstNumber) e.gstNumber = "GSTIN is required for a dealer account";
-    else if (!isWellFormedGstin(b.gstNumber)) e.gstNumber = "Enter a valid 15-character GSTIN";
+    // GSTIN is optional for dealer accounts; validate format/checksum only when entered.
+    const normalizedGstin = normalizeGstin(b.gstNumber);
+    if (normalizedGstin && !isWellFormedGstin(normalizedGstin)) e.gstNumber = "Enter a valid 15-character GSTIN";
     if (b.panNumber && !PAN_REGEX.test(b.panNumber)) e.panNumber = "Enter a valid PAN, e.g. ABCDE1234F";
     if (b.aadhaarNumber && b.aadhaarNumber.length !== 12) e.aadhaarNumber = "Aadhaar is 12 digits";
     if (!b.address.trim()) e.address = "Enter your shop or office address";
@@ -210,7 +209,7 @@ export function RegisterForm() {
             <legend className="px-1.5 text-14 font-medium text-[var(--ink)]">
               Tax identity <span className="font-normal text-[var(--muted)]">(optional)</span>
             </legend>
-            <TextField label="GSTIN" name="gstNumber" mono autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={15} value={b.gstNumber} error={errors.gstNumber} placeholder="22AAAAA0000A1Z5" onChange={(e) => setBField("gstNumber", e.target.value.toUpperCase().replace(/\s/g, ""))} />
+            <TextField label="GSTIN (Optional)" name="gstNumber" mono autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={15} value={b.gstNumber} error={errors.gstNumber} placeholder="GSTIN (Optional)" onChange={(e) => setBField("gstNumber", e.target.value.toUpperCase().replace(/\s/g, ""))} />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <TextField label="PAN" name="panNumber" mono autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={10} value={b.panNumber} error={errors.panNumber} placeholder="ABCDE1234F" onChange={(e) => setBField("panNumber", e.target.value.toUpperCase().replace(/\s/g, ""))} />
               <TextField label="Aadhaar" name="aadhaarNumber" mono inputMode="numeric" autoComplete="off" maxLength={12} value={b.aadhaarNumber} error={errors.aadhaarNumber} placeholder="12 digits" onChange={(e) => setBField("aadhaarNumber", e.target.value.replace(/\D/g, ""))} />

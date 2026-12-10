@@ -56,7 +56,7 @@ export default async function VendorProfilePage() {
             <Row icon={Phone} label="Phone" value={vendor.phone} />
             {vendor.category && <Row icon={Building2} label="Category" value={CATEGORY_LABELS[vendor.category] || vendor.category} />}
             <Row icon={Building2} label="Vendor Code" value={vendor.vendorCode} mono />
-            {vendor.gstNumber && <Row icon={Building2} label="GST" value={vendor.gstNumber} mono />}
+            <Row icon={Building2} label="GST" value={vendor.gstNumber || "Not provided"} mono={!!vendor.gstNumber} />
             {vendor.panNumber && <Row icon={Building2} label="PAN" value={vendor.panNumber} mono />}
             {vendor.website && (
               <div className="flex items-start gap-3">

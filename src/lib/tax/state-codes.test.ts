@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveGstStateCode, GST_STATE_CODES } from "./state-codes";
+import { resolveGstStateCode, resolveGstStateInfo, GST_STATE_CODES } from "./state-codes";
 
 describe("resolveGstStateCode", () => {
   it("resolves every canonical state/UT name to its official code", () => {
@@ -41,8 +41,23 @@ describe("resolveGstStateCode", () => {
 
   it("returns null for unrecognized input rather than guessing", () => {
     expect(resolveGstStateCode("")).toBeNull();
+    expect(resolveGstStateCode(null)).toBeNull();
+    expect(resolveGstStateCode(undefined)).toBeNull();
     expect(resolveGstStateCode("Narnia")).toBeNull();
     expect(resolveGstStateCode("123456")).toBeNull();
+  });
+
+  it("resolveGstStateInfo resolves state code from address state when gstin is null", () => {
+    expect(resolveGstStateInfo("Maharashtra", null)).toEqual({
+      stateName: "Maharashtra",
+      stateCode: "27",
+      formatted: "Maharashtra (27)",
+    });
+    expect(resolveGstStateInfo("Delhi", undefined)).toEqual({
+      stateName: "Delhi",
+      stateCode: "07",
+      formatted: "Delhi (07)",
+    });
   });
 
   it("every code in the canonical table is a unique 2-digit string", () => {

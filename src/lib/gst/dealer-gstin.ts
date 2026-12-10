@@ -3,15 +3,15 @@ import { isWellFormedGstin, normalizeGstin } from "./gstin";
 import { verifyGstin } from "./verify-gstin";
 
 /**
- * The B2B half of registration: a dealer (B2B) account must carry a GSTIN that
- * is well-formed AND not known to the GST registry as invalid/inactive. Shared
- * by POST /api/auth/register (web + mobile app) and POST /api/dealer/register.
+ * Optional GSTIN handling for dealer registration and conversion:
+ * - When null/undefined/blank, normalizes `gstNumber` to `null` (safe for PostgreSQL `@unique`)
+ *   with verification fields reset.
+ * - When provided, validates syntax + checksum and runs the live GST registry check.
  *
- * Messages all mention "GST" so the web form's mapServerError() puts them on
- * the GSTIN field.
+ * Messages mention "GST" so form error mappers place them on the GSTIN field.
  */
 export type DealerGstinResult =
-  | { ok: true; gstin: string; dealerFields: Pick<Prisma.DealerUncheckedCreateInput, DealerGstinField> }
+  | { ok: true; gstin: string | null; dealerFields: Pick<Prisma.DealerUncheckedCreateInput, DealerGstinField> }
   | { ok: false; error: string; status: number };
 
 type DealerGstinField =
@@ -27,12 +27,28 @@ type DealerGstinField =
   | "gstLastCheckedAt"
   | "gstCheckAttempts";
 
-export const GSTIN_REQUIRED_MESSAGE =
-  "GSTIN is required for a dealer (B2B) account. Without a GST registration, sign up as a Customer instead.";
+const EMPTY_DEALER_GST_FIELDS: Pick<Prisma.DealerUncheckedCreateInput, DealerGstinField> = {
+  gstNumber: null,
+  gstVerified: false,
+  gstVerifiedAt: null,
+  gstVerificationStatus: null,
+  gstVerificationSource: null,
+  gstLegalName: null,
+  gstTradeName: null,
+  gstRegistrationStatus: null,
+  gstPrincipalAddress: null,
+  gstLastCheckedAt: null,
+  gstCheckAttempts: 0,
+};
 
-export async function checkDealerGstin(raw: string, verify = verifyGstin): Promise<DealerGstinResult> {
+export async function checkDealerGstin(
+  raw: string | null | undefined,
+  verify = verifyGstin
+): Promise<DealerGstinResult> {
   const gstin = normalizeGstin(raw);
-  if (!gstin) return { ok: false, error: GSTIN_REQUIRED_MESSAGE, status: 400 };
+  if (!gstin) {
+    return { ok: true, gstin: null, dealerFields: { ...EMPTY_DEALER_GST_FIELDS } };
+  }
   if (!isWellFormedGstin(gstin)) return { ok: false, error: "Invalid GST number", status: 400 };
 
   const check = await verify(gstin);

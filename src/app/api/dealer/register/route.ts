@@ -9,6 +9,7 @@ import { checkIPRateLimit } from "@/lib/auth/rate-limit";
 import { getClientIP } from "@/lib/auth/middleware";
 import { normalizeIndianMobile } from "@/lib/phone";
 import { checkDealerGstin } from "@/lib/gst/dealer-gstin";
+import { optionalGstinSchema } from "@/lib/gst/gstin";
 import { getCurrentUserId } from "@/lib/auth/current-user";
 
 const registerSchema = z.object({
@@ -19,8 +20,8 @@ const registerSchema = z.object({
   password: z.string().min(8),
   state: z.string().min(2),
   city: z.string().min(2),
-  // Dealer = B2B: GSTIN mandatory; checksum + live registry check below.
-  gstNumber: z.string().trim().max(20).optional().or(z.literal("")),
+  // GSTIN is optional; when provided, validated for format/checksum and checked against GST registry.
+  gstNumber: optionalGstinSchema,
   panNumber: z.string().regex(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/).optional().or(z.literal("")),
   aadhaarNumber: z.string().regex(/^[0-9]{12}$/).optional().or(z.literal("")),
   companyAddress: z.string().optional().or(z.literal("")),
@@ -55,12 +56,11 @@ async function attachDealerProfile(req: NextRequest, body: unknown) {
   }
 
   const data = attachSchema.parse(body);
-  const gstNumber = (data.gstNumber ?? "").replace(/\s/g, "").toUpperCase();
-  if (gstNumber && (await prisma.dealer.findUnique({ where: { gstNumber } }))) {
+  const gst = await checkDealerGstin(data.gstNumber);
+  if (!gst.ok) return NextResponse.json({ error: gst.error }, { status: gst.status });
+  if (gst.gstin && (await prisma.dealer.findUnique({ where: { gstNumber: gst.gstin } }))) {
     return NextResponse.json({ error: "GST number already registered" }, { status: 400 });
   }
-  const gst = await checkDealerGstin(gstNumber);
-  if (!gst.ok) return NextResponse.json({ error: gst.error }, { status: gst.status });
 
   const dealer = await prisma.dealer.create({
     data: {
@@ -112,16 +112,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Mobile number already registered", code: "ACCOUNT_EXISTS" }, { status: 400 });
     }
 
-    const gstNumber = (data.gstNumber ?? "").replace(/\s/g, "").toUpperCase();
-    if (gstNumber) {
-      const existingGST = await prisma.dealer.findUnique({ where: { gstNumber } });
+    const gst = await checkDealerGstin(data.gstNumber);
+    if (!gst.ok) return NextResponse.json({ error: gst.error }, { status: gst.status });
+
+    if (gst.gstin) {
+      const existingGST = await prisma.dealer.findUnique({ where: { gstNumber: gst.gstin } });
       if (existingGST) {
         return NextResponse.json({ error: "GST number already registered" }, { status: 400 });
       }
     }
-
-    const gst = await checkDealerGstin(gstNumber);
-    if (!gst.ok) return NextResponse.json({ error: gst.error }, { status: gst.status });
 
     const hashedPassword = await bcrypt.hash(data.password, 12);
 
@@ -174,7 +173,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
-        { error: "Invalid form data" },
+        { error: error.issues[0]?.message || "Invalid form data" },
         { status: 400 }
       );
     }

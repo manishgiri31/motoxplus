@@ -48,7 +48,7 @@ public class BusinessDetailsService {
         String name = trim(in.businessName());
         String type = trim(in.businessType()).toUpperCase(Locale.ROOT);
         String pan = trim(in.pan()).toUpperCase(Locale.ROOT);
-        String gstin = trim(in.gstin()).toUpperCase(Locale.ROOT);
+        String gstin = in.gstin() == null ? "" : in.gstin().replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
         String address = trim(in.address());
         String state = trim(in.state());
         String city = trim(in.city());

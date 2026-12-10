@@ -1,4 +1,5 @@
 import type { GstinVerificationStatus } from "@prisma/client";
+import { normalizeGstin } from "./gstin";
 
 /**
  * Live GST-registry check for a dealer GSTIN. The verification logic lives in
@@ -33,7 +34,14 @@ function textOrNull(v: unknown): string | null {
   return typeof v === "string" && v.trim() ? v.trim() : null;
 }
 
-export async function verifyGstin(gstin: string, fetchImpl: typeof fetch = fetch): Promise<GstinCheck> {
+export async function verifyGstin(
+  rawGstin: string | null | undefined,
+  fetchImpl: typeof fetch = fetch
+): Promise<GstinCheck> {
+  const gstin = normalizeGstin(rawGstin);
+  if (!gstin) {
+    return pending("");
+  }
   const token = process.env.INTERNAL_API_TOKEN?.trim();
   if (!token) {
     console.warn("[GSTIN] INTERNAL_API_TOKEN not set; GSTIN saved unverified (PENDING)");

@@ -25,6 +25,11 @@ describe("businessSchema (mirrors the Java BusinessDetailsService rules)", () =>
   it("accepts a complete business, with or without a GSTIN", () => {
     expect(errors(valid)).toEqual({});
     expect(errors({ ...valid, gstin: "" })).toEqual({});
+    expect(errors({ ...valid, gstin: "   " })).toEqual({});
+    expect(errors({ ...valid, gstin: null })).toEqual({});
+    expect(errors({ ...valid, gstin: undefined })).toEqual({});
+    expect(businessSchema.parse({ ...valid, gstin: "   " }).gstin).toBeNull();
+    expect(businessSchema.parse({ ...valid, gstin: null }).gstin).toBeNull();
   });
 
   it("uppercases PAN/GSTIN before checking them", () => {

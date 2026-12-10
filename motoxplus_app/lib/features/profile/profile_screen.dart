@@ -81,7 +81,7 @@ class ProfileScreen extends ConsumerWidget {
               const SizedBox(height: 10),
               _InfoCard(children: [
                 _InfoRow(Icons.business, 'Company', dealer.companyName),
-                _InfoRow(Icons.receipt, 'GST Number', dealer.gstNumber),
+                _InfoRow(Icons.receipt, 'GST Number', dealer.gstNumber ?? 'Not provided'),
                 _InfoRow(Icons.phone, 'Phone', dealer.phone),
                 _InfoRow(Icons.location_on_outlined, 'City', '${dealer.city}, ${dealer.state}'),
                 _InfoRow(Icons.pin_drop_outlined, 'Pincode', dealer.pincode),

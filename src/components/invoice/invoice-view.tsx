@@ -1,13 +1,53 @@
 "use client";
 
-import { Fragment, useRef } from "react";
-import { formatCurrency, formatDate } from "@/lib/utils";
-import { Download, Printer } from "lucide-react";
+import { Fragment } from "react";
+import Link from "next/link";
+import { ArrowLeft, ExternalLink, Printer } from "lucide-react";
+import { formatCurrency, formatDate, roundToPaise } from "@/lib/utils";
+import { amountInWordsINR } from "@/lib/tax/amount-in-words";
+import { computeGstSplit, isIntraStateTaxSplit } from "@/lib/tax/gst-split";
+import { resolveGstStateInfo } from "@/lib/tax/state-codes";
+import { getFallbackSellerInfo, type SellerInvoiceInfo } from "@/lib/tax/seller-config";
 
-interface InvoiceData {
+export interface InvoicePartyAddress {
+  name: string;
+  subName: string | null;
+  businessName?: string | null;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  gstNumber: string | null;
+  phone: string;
+}
+
+export interface InvoiceLineItem {
+  quantity: number;
+  unitPrice: number;
+  gstRate: number;
+  gstAmount: number;
+  total: number;
+  isSchemeItem: boolean;
+  schemeDiscountAmount: number;
+  variantLabel?: string | null;
+  variantSku?: string | null;
+  product: {
+    name: string;
+    partNumber: string;
+    sku: string;
+    hsnCode?: string | null;
+    countryOfOrigin?: string | null;
+    packageWeight?: number | null;
+    brand?: string | null;
+  };
+}
+
+export interface InvoiceViewData {
   id: string;
   invoiceNumber: string;
   issuedAt: string;
+  dueDate?: string | null;
+  channel?: "B2B" | "B2C" | string;
   subtotal: number;
   gstAmount: number;
   grandTotal: number;
@@ -15,293 +55,563 @@ interface InvoiceData {
   sgstAmount: number;
   igstAmount: number;
   placeOfSupply: string | null;
-  // Normalized recipient — built by the caller from either invoice.dealer
-  // (B2B) or invoice.customer + the order's delivery fields (B2C), so this
-  // component never branches on channel itself. gstNumber is null for a B2C
-  // invoice (no GSTIN is ever collected from a retail customer) and that
-  // line simply isn't rendered.
-  billTo: {
+  buyerGstin?: string | null;
+  billTo: InvoicePartyAddress;
+  shipTo?: {
     name: string;
-    subName: string | null;
     address: string;
     city: string;
     state: string;
     pincode: string;
-    gstNumber: string | null;
     phone: string;
-  };
+  } | null;
   order: {
+    id?: string;
     orderNumber: string;
+    channel?: "B2B" | "B2C" | string;
     paymentType: string;
+    paymentStatus?: string;
     amountPaid: number;
     amountDue: number;
-    items: Array<{
-      quantity: number;
-      unitPrice: number;
-      gstRate: number;
-      gstAmount: number;
-      total: number;
-      isSchemeItem: boolean;
-      schemeDiscountAmount: number;
-      product: { name: string; partNumber: string; sku: string; hsnCode?: string; countryOfOrigin?: string; packageWeight?: number | null; brand?: string };
-    }>;
+    shippingCost?: number;
+    duesCollected?: number;
+    transactionRef?: string | null;
+    items: InvoiceLineItem[];
   };
 }
 
-export function InvoiceView({ invoice }: { invoice: InvoiceData }) {
-  const printRef = useRef<HTMLDivElement>(null);
+interface InvoiceViewProps {
+  invoice: InvoiceViewData;
+  seller?: SellerInvoiceInfo;
+  orderHref?: string;
+  backHref?: string;
+  backLabel?: string;
+}
+
+const PAYMENT_STATUS_BADGE: Record<string, { label: string; className: string }> = {
+  PAID: { label: "PAID", className: "bg-emerald-50 text-emerald-800 border-emerald-300" },
+  PARTIAL: { label: "PARTIAL", className: "bg-amber-50 text-amber-800 border-amber-300" },
+  PENDING: { label: "PENDING", className: "bg-amber-50 text-amber-800 border-amber-300" },
+  REFUNDED: { label: "REFUNDED", className: "bg-purple-50 text-purple-800 border-purple-300" },
+  FAILED: { label: "FAILED", className: "bg-red-50 text-red-800 border-red-300" },
+};
+
+function formatPaymentMode(paymentType: string): string {
+  switch (paymentType) {
+    case "FULL_100":
+      return "Full Payment (Prepaid)";
+    case "ADVANCE_20":
+      return "20% Advance + 80% Balance on Delivery";
+    case "COD":
+      return "Cash on Delivery (COD)";
+    default:
+      return paymentType;
+  }
+}
+
+function normalizeComparable(val: string | null | undefined): string {
+  return (val ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function isSameShippingAddress(
+  billTo: InvoicePartyAddress,
+  shipTo?: InvoiceViewData["shipTo"]
+): boolean {
+  if (!shipTo) return true;
+  if (!shipTo.address && !shipTo.city && !shipTo.state && !shipTo.pincode) return true;
+  return (
+    normalizeComparable(billTo.address) === normalizeComparable(shipTo.address) &&
+    normalizeComparable(billTo.city) === normalizeComparable(shipTo.city) &&
+    normalizeComparable(billTo.state) === normalizeComparable(shipTo.state) &&
+    normalizeComparable(billTo.pincode) === normalizeComparable(shipTo.pincode)
+  );
+}
+
+export function InvoiceView({
+  invoice,
+  seller: sellerProp,
+  orderHref,
+  backHref,
+  backLabel = "Back to Invoices",
+}: InvoiceViewProps) {
+  const seller = sellerProp ?? getFallbackSellerInfo();
 
   const handlePrint = () => {
     window.print();
   };
 
-  const handleDownload = async () => {
-    // TODO(cancellation-charges): a cancelled order with a non-zero cancellation
-    // charge (see OrderCancellation.feeAmount) currently still shows this original
-    // tax invoice, unchanged — GST law generally expects a credit note against the
-    // charge retained, not a silent invoice/order-total mismatch. Needs a CA to
-    // confirm the required credit-note format (fields, numbering series, whether
-    // it nets against feeAmount or the full order) before building this.
-    const { jsPDF } = await import("jspdf");
-    const autoTable = (await import("jspdf-autotable")).default;
+  const channel = invoice.channel ?? invoice.order.channel ?? "B2B";
+  const isB2C = channel === "B2C";
 
-    const doc = new jsPDF();
+  // Derive payment status badge if not explicitly passed
+  const derivedPaymentStatus =
+    invoice.order.paymentStatus ??
+    (invoice.order.amountDue <= 0 ? "PAID" : invoice.order.amountPaid > 0 ? "PARTIAL" : "PENDING");
+  const statusStyle =
+    PAYMENT_STATUS_BADGE[derivedPaymentStatus] ?? {
+      label: derivedPaymentStatus,
+      className: "bg-neutral-100 text-neutral-800 border-neutral-300",
+    };
 
-    // Header
-    doc.setFillColor(220, 38, 38);
-    doc.rect(0, 0, 210, 30, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(20);
-    doc.setFont("helvetica", "bold");
-    doc.text("MOTOXPLUS INDIA PVT. LTD.", 15, 15);
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "normal");
-    doc.text(process.env.NEXT_PUBLIC_COMPANY_ADDRESS || "India", 15, 22);
+  const billToState = resolveGstStateInfo(invoice.billTo.state, invoice.billTo.gstNumber);
+  const shipAddress = invoice.shipTo && invoice.shipTo.address
+    ? invoice.shipTo
+    : {
+        name: invoice.billTo.name,
+        address: invoice.billTo.address,
+        city: invoice.billTo.city,
+        state: invoice.billTo.state,
+        pincode: invoice.billTo.pincode,
+        phone: invoice.billTo.phone,
+      };
+  const sameAsBilling = isSameShippingAddress(invoice.billTo, invoice.shipTo);
+  const shipToState = resolveGstStateInfo(shipAddress.state);
+  const placeOfSupplySource =
+    invoice.placeOfSupply || shipAddress.state || invoice.billTo.state;
+  const placeOfSupplyInfo = resolveGstStateInfo(
+    placeOfSupplySource,
+    invoice.billTo.gstNumber
+  );
 
-    // Invoice title
-    doc.setTextColor(0, 0, 0);
-    doc.setFontSize(16);
-    doc.setFont("helvetica", "bold");
-    doc.text("TAX INVOICE", 140, 45);
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text(`Invoice #: ${invoice.invoiceNumber}`, 140, 52);
-    doc.text(`Date: ${formatDate(invoice.issuedAt)}`, 140, 58);
-    doc.text(`Order #: ${invoice.order.orderNumber}`, 140, 64);
+  const intraState = isIntraStateTaxSplit({
+    cgstAmount: invoice.cgstAmount,
+    sgstAmount: invoice.sgstAmount,
+    igstAmount: invoice.igstAmount,
+    placeOfSupply: placeOfSupplySource,
+    sellerState: seller.stateCode || seller.stateName,
+  });
 
-    // Company details
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    doc.text("From:", 15, 42);
-    doc.setFont("helvetica", "normal");
-    doc.text("MotoXPlus India Pvt. Ltd.", 15, 49);
-    doc.text(process.env.NEXT_PUBLIC_COMPANY_ADDRESS || "", 15, 55);
-    doc.text(`GST: ${process.env.NEXT_PUBLIC_COMPANY_GST || ""}`, 15, 61);
-    doc.text(`Phone: ${process.env.NEXT_PUBLIC_COMPANY_PHONE || ""}`, 15, 67);
-
-    // Bill to
-    doc.setFont("helvetica", "bold");
-    doc.text("Bill To:", 15, 80);
-    doc.setFont("helvetica", "normal");
-    doc.text(invoice.billTo.name, 15, 87);
-    if (invoice.billTo.subName) doc.text(invoice.billTo.subName, 15, 93);
-    doc.text(`${invoice.billTo.address}, ${invoice.billTo.city}`, 15, 99);
-    doc.text(`${invoice.billTo.state} - ${invoice.billTo.pincode}`, 15, 105);
-    if (invoice.billTo.gstNumber) doc.text(`GST: ${invoice.billTo.gstNumber}`, 15, 111);
-    doc.text(`Phone: ${invoice.billTo.phone}`, 15, 117);
-    if (invoice.placeOfSupply) {
-      doc.text(`Place of Supply: ${invoice.placeOfSupply}`, 15, 123);
-    }
-
-    // Items table — a scheme (GST Benefit) item gets a second row directly
-    // beneath it showing the 100% "Scheme Discount" line (Section 15(3)),
-    // separate from the ₹0 the dealer portal UI shows for it.
-    const tableBody: (string | number)[][] = [];
-    invoice.order.items.forEach((item, i) => {
-      tableBody.push([
-        i + 1,
-        item.product.partNumber,
-        item.product.hsnCode || "",
-        item.product.name,
-        item.quantity,
-        formatCurrency(item.unitPrice),
-        `${item.gstRate}%`,
-        formatCurrency(item.total),
-      ]);
-      if (item.isSchemeItem) {
-        tableBody.push(["", "", "", "Less: Scheme Discount (GST Benefit — Sec. 15(3))", "", "", "", `-${formatCurrency(item.schemeDiscountAmount)}`]);
+  // Legacy invoices created before cgstAmount/sgstAmount/igstAmount were persisted
+  // carry only gstAmount; derive the split from placeOfSupply so totals reconcile.
+  const hasStoredSplit =
+    invoice.cgstAmount > 0 || invoice.sgstAmount > 0 || invoice.igstAmount > 0;
+  let displayCgst = invoice.cgstAmount;
+  let displaySgst = invoice.sgstAmount;
+  let displayIgst = invoice.igstAmount;
+  if (!hasStoredSplit && invoice.gstAmount > 0) {
+    try {
+      const derived = computeGstSplit({
+        placeOfSupply: placeOfSupplySource,
+        buyerGstin: invoice.billTo.gstNumber,
+        sellerState: seller.stateCode || seller.stateName,
+        gstAmount: invoice.gstAmount,
+      });
+      displayCgst = derived.cgstAmount;
+      displaySgst = derived.sgstAmount;
+      displayIgst = derived.igstAmount;
+    } catch {
+      if (intraState) {
+        displayCgst = roundToPaise(invoice.gstAmount / 2);
+        displaySgst = roundToPaise(invoice.gstAmount - displayCgst);
+        displayIgst = 0;
+      } else {
+        displayCgst = 0;
+        displaySgst = 0;
+        displayIgst = roundToPaise(invoice.gstAmount);
       }
-    });
-    autoTable(doc, {
-      startY: invoice.placeOfSupply ? 134 : 128,
-      head: [["#", "Part No.", "HSN", "Product", "Qty", "Unit Price", "GST", "Total"]],
-      body: tableBody,
-      styles: { fontSize: 9, cellPadding: 3 },
-      headStyles: { fillColor: [220, 38, 38], textColor: [255, 255, 255], fontStyle: "bold" },
-      alternateRowStyles: { fillColor: [250, 250, 250] },
-    });
-
-    const finalY = (doc as any).lastAutoTable.finalY + 10;
-
-    // Totals
-    doc.setFontSize(10);
-    doc.text(`Subtotal (excl. GST):`, 130, finalY + 8);
-    doc.text(formatCurrency(invoice.subtotal), 185, finalY + 8, { align: "right" });
-    doc.text(`GST Amount:`, 130, finalY + 15);
-    doc.text(formatCurrency(invoice.gstAmount), 185, finalY + 15, { align: "right" });
-
-    let gstLineY = finalY + 15;
-    doc.setFontSize(8);
-    if (invoice.igstAmount > 0) {
-      gstLineY += 5;
-      doc.text(`  IGST:`, 130, gstLineY);
-      doc.text(formatCurrency(invoice.igstAmount), 185, gstLineY, { align: "right" });
-    } else {
-      gstLineY += 5;
-      doc.text(`  CGST:`, 130, gstLineY);
-      doc.text(formatCurrency(invoice.cgstAmount), 185, gstLineY, { align: "right" });
-      gstLineY += 5;
-      doc.text(`  SGST:`, 130, gstLineY);
-      doc.text(formatCurrency(invoice.sgstAmount), 185, gstLineY, { align: "right" });
     }
-    doc.setFontSize(10);
+  }
 
-    doc.setFillColor(220, 38, 38);
-    doc.rect(125, gstLineY + 3, 75, 10, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFont("helvetica", "bold");
-    doc.text("Grand Total:", 130, gstLineY + 10);
-    doc.text(formatCurrency(invoice.grandTotal), 185, gstLineY + 10, { align: "right" });
+  const shippingCost = roundToPaise(invoice.order.shippingCost ?? 0);
+  const duesCollected = roundToPaise(invoice.order.duesCollected ?? 0);
 
-    doc.setTextColor(0, 0, 0);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(9);
-    doc.text(`Amount Paid: ${formatCurrency(invoice.order.amountPaid)}`, 15, gstLineY + 15);
-    if (invoice.order.amountDue > 0) {
-      doc.text(`Balance Due: ${formatCurrency(invoice.order.amountDue)}`, 15, gstLineY + 22);
+  // Compute normalized line items so B2C inclusive MRP and B2B ex-GST rates
+  // both reconcile cleanly with Subtotal (Taxable Value) and Grand Total.
+  const computedLines = invoice.order.items.map((item) => {
+    const hsnCode = item.product.hsnCode?.trim() || "8708";
+    if (item.isSchemeItem) {
+      const grossTaxable = roundToPaise(item.unitPrice * item.quantity);
+      return {
+        item,
+        hsnCode,
+        rateExclTax: item.unitPrice,
+        taxableValue: grossTaxable,
+        gstAmount: 0,
+        totalInclTax: grossTaxable,
+      };
     }
 
-    // Footer
-    doc.setFontSize(8);
-    doc.setTextColor(150, 150, 150);
-    doc.text("This is a computer-generated invoice and does not require a signature.", 15, 285);
-    doc.text("Thank you for your business!", 15, 290);
+    if (isB2C) {
+      const taxableValue = roundToPaise(item.total - item.gstAmount);
+      const rateExclTax =
+        item.quantity > 0
+          ? roundToPaise(taxableValue / item.quantity)
+          : roundToPaise(item.unitPrice / (1 + item.gstRate / 100));
+      return {
+        item,
+        hsnCode,
+        rateExclTax,
+        taxableValue,
+        gstAmount: item.gstAmount,
+        totalInclTax: item.total,
+      };
+    }
 
-    doc.save(`${invoice.invoiceNumber}.pdf`);
-  };
+    const taxableValue = roundToPaise(item.unitPrice * item.quantity);
+    return {
+      item,
+      hsnCode,
+      rateExclTax: item.unitPrice,
+      taxableValue,
+      gstAmount: item.gstAmount,
+      totalInclTax: item.total,
+    };
+  });
+
+  const totalQty = invoice.order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const lineItemsTotal = roundToPaise(invoice.subtotal + invoice.gstAmount);
+
+  // Derive uniform GST rate label if all non-scheme items share one rate
+  const nonSchemeRates = Array.from(
+    new Set(invoice.order.items.filter((i) => !i.isSchemeItem).map((i) => i.gstRate))
+  );
+  const uniformGstRate = nonSchemeRates.length === 1 ? nonSchemeRates[0] : null;
 
   return (
-    <div>
-      {/* Action buttons */}
-      <div className="flex items-center justify-between mb-8 print:hidden">
+    <div className="max-w-5xl mx-auto">
+      {/* Screen-only Action Bar */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 print:hidden no-print">
         <div>
-          <h1 className="text-3xl font-black text-[var(--text-primary)] tracking-tight font-mono">
-            {invoice.invoiceNumber}
-          </h1>
-          <p className="text-[var(--text-muted)] mt-1">Issued on {formatDate(invoice.issuedAt)}</p>
+          {backHref && (
+            <Link
+              href={backHref}
+              className="inline-flex items-center gap-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] text-sm mb-2 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              {backLabel}
+            </Link>
+          )}
+          <div className="flex items-center gap-3 flex-wrap">
+            <h1 className="text-2xl font-black text-[var(--text-primary)] tracking-tight font-mono">
+              {invoice.invoiceNumber}
+            </h1>
+            <span
+              className={`text-12 font-bold uppercase px-2.5 py-0.5 rounded-sm border ${statusStyle.className}`}
+            >
+              {statusStyle.label}
+            </span>
+          </div>
+          <p className="text-[var(--text-muted)] text-sm mt-0.5">
+            Issued on {formatDate(invoice.issuedAt)} · Order {invoice.order.orderNumber}
+          </p>
         </div>
-        <div className="flex gap-3">
+
+        <div className="flex items-center gap-3">
+          {orderHref && (
+            <Link
+              href={orderHref}
+              className="inline-flex items-center gap-2 px-4 py-2.5 glass border border-[var(--border-color)] hover:border-red-600/50 text-[var(--text-primary)] font-semibold text-sm rounded-sm transition-colors"
+            >
+              <ExternalLink className="w-4 h-4" />
+              View Order
+            </Link>
+          )}
           <button
+            type="button"
             onClick={handlePrint}
-            className="flex items-center gap-2 glass border border-[var(--border-color)] hover:border-red-900/40 text-[var(--text-secondary)] font-bold px-4 py-2.5 rounded-sm transition-colors text-sm"
+            className="inline-flex items-center gap-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold px-4 py-2.5 rounded-sm transition-colors text-sm shadow-sm cursor-pointer"
           >
-            <Printer size={16} />
-            Print
-          </button>
-          <button
-            onClick={handleDownload}
-            className="flex items-center gap-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-normal px-4 py-2.5 rounded-pill transition-colors text-sm"
-          >
-            <Download size={16} />
-            Download PDF
+            <Printer className="w-4 h-4" />
+            Print / Save PDF
           </button>
         </div>
       </div>
 
-      {/* Invoice document */}
-      <div ref={printRef} className="glass border border-[var(--border-color)] rounded-sm overflow-hidden print:border-0 print:rounded-none">
-        {/* Header */}
-        <div className="bg-[var(--accent)] px-8 py-6 flex justify-between items-start">
-          <div>
-            <div className="text-[var(--text-primary)] font-black text-2xl">
-              MOTOX<span className="text-red-200">PLUS</span>
-            </div>
-            <div className="text-red-200 text-xs mt-1">India Pvt. Ltd.</div>
-            <div className="text-red-100 text-xs mt-3 max-w-xs">
-              {process.env.NEXT_PUBLIC_COMPANY_ADDRESS}
-            </div>
-            <div className="text-red-100 text-xs">GST: {process.env.NEXT_PUBLIC_COMPANY_GST}</div>
-          </div>
-          <div className="text-right">
-            <div className="text-[var(--text-primary)]/60 text-xs mb-1">Tax Invoice</div>
-            <div className="text-[var(--text-primary)] font-black text-xl font-mono">{invoice.invoiceNumber}</div>
-            <div className="text-red-200 text-xs mt-2">Date: {formatDate(invoice.issuedAt)}</div>
-            <div className="text-red-200 text-xs">Order: {invoice.order.orderNumber}</div>
-          </div>
-        </div>
+      {/* Audit-Ready A4 GST Tax Invoice Sheet */}
+      <article className="invoice-sheet bg-white text-neutral-900 border border-neutral-900 shadow-sm print:shadow-none print:border-neutral-900">
+        {/* Top MotoXPlus Accent Bar */}
+        <div className="h-1.5 bg-[#DC2626] w-full print-exact" />
 
-        <div className="p-8">
-          {/* Addresses */}
-          <div className="grid grid-cols-2 gap-8 mb-8 pb-8 border-b border-[var(--border-color)]">
-            <div>
-              <div className="text-[var(--text-muted)] text-xs mb-3">From</div>
-              <div className="text-[var(--text-primary)] font-bold">MotoXPlus India Pvt. Ltd.</div>
-              <div className="text-[var(--text-muted)] text-sm mt-1">{process.env.NEXT_PUBLIC_COMPANY_ADDRESS}</div>
-              <div className="text-[var(--text-muted)] text-sm">Phone: {process.env.NEXT_PUBLIC_COMPANY_PHONE}</div>
-              <div className="text-[var(--text-muted)] text-sm">GST: {process.env.NEXT_PUBLIC_COMPANY_GST}</div>
+        {/* 1. Company Masthead & Invoice Meta */}
+        <header className="grid grid-cols-1 md:grid-cols-12 border-b border-neutral-900">
+          {/* Seller Identity (Left) */}
+          <div className="md:col-span-7 p-5 md:border-r border-b md:border-b-0 border-neutral-900 flex items-start gap-4">
+            <div className="w-16 h-16 flex-shrink-0 border border-neutral-300 bg-white p-1.5 flex items-center justify-center">
+              {/* Native img ensures immediate rendering during window.print() */}
+              <img
+                src="/motoxplus/logo.png"
+                alt="MOTOXPLUS"
+                className="w-full h-full object-contain"
+              />
             </div>
-            <div>
-              <div className="text-[var(--text-muted)] text-xs mb-3">Bill To</div>
-              <div className="text-[var(--text-primary)] font-bold">{invoice.billTo.name}</div>
-              {invoice.billTo.subName && <div className="text-[var(--text-muted)] text-sm">{invoice.billTo.subName}</div>}
-              <div className="text-[var(--text-muted)] text-sm">{invoice.billTo.address}, {invoice.billTo.city}</div>
-              <div className="text-[var(--text-muted)] text-sm">{invoice.billTo.state} - {invoice.billTo.pincode}</div>
-              {invoice.billTo.gstNumber && <div className="text-[var(--text-muted)] text-sm">GST: {invoice.billTo.gstNumber}</div>}
-              <div className="text-[var(--text-muted)] text-sm">Phone: {invoice.billTo.phone}</div>
-              {invoice.placeOfSupply && (
-                <div className="text-[var(--text-muted)] text-sm mt-1">Place of Supply: {invoice.placeOfSupply}</div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-[#DC2626]">
+                Registered Supplier
+              </div>
+              <h2 className="text-base md:text-lg font-black uppercase tracking-tight text-neutral-950 leading-snug mt-0.5">
+                {seller.legalName}
+              </h2>
+              <p className="text-xs text-neutral-700 leading-relaxed mt-1">
+                {seller.address}
+              </p>
+              <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                <div>
+                  <span className="text-neutral-500 font-medium">GSTIN: </span>
+                  <span className="font-mono font-bold text-neutral-950">{seller.gstin}</span>
+                </div>
+                <div>
+                  <span className="text-neutral-500 font-medium">State: </span>
+                  <span className="font-semibold text-neutral-950">
+                    {seller.stateName} ({seller.stateCode})
+                  </span>
+                </div>
+                <div>
+                  <span className="text-neutral-500 font-medium">Reg. Type: </span>
+                  <span className="font-semibold text-neutral-900">{seller.registrationType}</span>
+                </div>
+                <div>
+                  <span className="text-neutral-500 font-medium">Phone: </span>
+                  <span className="font-semibold text-neutral-900 tabular-nums">{seller.phone}</span>
+                </div>
+                <div className="sm:col-span-2 text-neutral-700">
+                  <span className="text-neutral-500 font-medium">Email: </span>
+                  <span>{seller.email}</span>
+                  <span className="mx-1.5 text-neutral-400">|</span>
+                  <span className="text-neutral-500 font-medium">Website: </span>
+                  <span>{seller.website}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Tax Invoice Title & Metadata (Right) */}
+          <div className="md:col-span-5 p-5 bg-neutral-50/70 flex flex-col justify-between">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-neutral-300">
+              <div>
+                <span className="inline-block bg-neutral-950 text-white text-xs font-black tracking-widest uppercase px-2.5 py-1 print-exact">
+                  TAX INVOICE
+                </span>
+                <div className="text-[11px] text-neutral-500 mt-1">
+                  Original for Recipient
+                </div>
+              </div>
+              <span
+                className={`text-[11px] font-bold uppercase px-2 py-0.5 border ${statusStyle.className}`}
+              >
+                {statusStyle.label}
+              </span>
+            </div>
+
+            <dl className="mt-3 space-y-1.5 text-xs">
+              <div className="flex justify-between gap-3">
+                <dt className="text-neutral-500 font-medium">Invoice No.</dt>
+                <dd className="font-mono font-bold text-neutral-950 text-right">
+                  {invoice.invoiceNumber}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-neutral-500 font-medium">Invoice Date</dt>
+                <dd className="font-semibold text-neutral-900 text-right tabular-nums">
+                  {formatDate(invoice.issuedAt)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-neutral-500 font-medium">Order No.</dt>
+                <dd className="font-mono font-semibold text-neutral-900 text-right">
+                  {invoice.order.orderNumber}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-neutral-500 font-medium">Reverse Charge</dt>
+                <dd className="font-semibold text-neutral-900 text-right">No</dd>
+              </div>
+            </dl>
+          </div>
+        </header>
+
+        {/* 2. Billing, Shipping & Place of Supply Grid */}
+        <section className="grid grid-cols-1 md:grid-cols-2 border-b border-neutral-900">
+          {/* Billed To */}
+          <div className="p-5 md:border-r border-b md:border-b-0 border-neutral-900">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2 pb-1 border-b border-neutral-200">
+              Details of Receiver (Billed To)
+            </div>
+            <div className="text-sm font-bold text-neutral-950">{invoice.billTo.name}</div>
+            {(invoice.billTo.businessName || invoice.billTo.subName) && (
+              <div className="text-xs font-semibold text-neutral-700 mt-0.5">
+                {invoice.billTo.businessName
+                  ? `Trade / Business Name: ${invoice.billTo.businessName}`
+                  : invoice.billTo.subName}
+              </div>
+            )}
+            <div className="text-xs text-neutral-700 mt-1.5 leading-relaxed">
+              {invoice.billTo.address && <div>{invoice.billTo.address}</div>}
+              <div>
+                {[invoice.billTo.city, invoice.billTo.state]
+                  .filter(Boolean)
+                  .join(", ")}
+                {invoice.billTo.pincode ? ` - ${invoice.billTo.pincode}` : ""}
+              </div>
+            </div>
+            <div className="mt-2.5 space-y-1 text-xs">
+              <div>
+                <span className="text-neutral-500 font-medium">Customer GSTIN: </span>
+                {invoice.billTo.gstNumber ? (
+                  <span className="font-mono font-bold text-neutral-950">
+                    {invoice.billTo.gstNumber}
+                  </span>
+                ) : (
+                  <span className="font-semibold text-neutral-700">Unregistered / Not Provided</span>
+                )}
+              </div>
+              <div>
+                <span className="text-neutral-500 font-medium">State &amp; Code: </span>
+                <span className="font-semibold text-neutral-900">{billToState.formatted}</span>
+              </div>
+              {invoice.billTo.phone && (
+                <div>
+                  <span className="text-neutral-500 font-medium">Phone: </span>
+                  <span className="text-neutral-900 tabular-nums">{invoice.billTo.phone}</span>
+                </div>
               )}
             </div>
           </div>
 
-          {/* Items */}
-          <table className="w-full mb-8">
+          {/* Shipped To & Place of Supply */}
+          <div className="p-5 flex flex-col justify-between">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2 pb-1 border-b border-neutral-200">
+                Details of Consignee (Shipped To)
+              </div>
+              {sameAsBilling ? (
+                <div className="text-xs text-neutral-700 leading-relaxed">
+                  <div className="font-semibold text-neutral-900 mb-1">
+                    Same as Billing Address
+                  </div>
+                  {shipAddress.address && <div>{shipAddress.address}</div>}
+                  <div>
+                    {[shipAddress.city, shipAddress.state].filter(Boolean).join(", ")}
+                    {shipAddress.pincode ? ` - ${shipAddress.pincode}` : ""}
+                  </div>
+                  <div className="mt-1.5">
+                    <span className="text-neutral-500 font-medium">State &amp; Code: </span>
+                    <span className="font-semibold text-neutral-900">{shipToState.formatted}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-neutral-700 leading-relaxed">
+                  <div className="text-sm font-bold text-neutral-950">{shipAddress.name}</div>
+                  {shipAddress.address && <div className="mt-1">{shipAddress.address}</div>}
+                  <div>
+                    {[shipAddress.city, shipAddress.state].filter(Boolean).join(", ")}
+                    {shipAddress.pincode ? ` - ${shipAddress.pincode}` : ""}
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    <div>
+                      <span className="text-neutral-500 font-medium">State &amp; Code: </span>
+                      <span className="font-semibold text-neutral-900">{shipToState.formatted}</span>
+                    </div>
+                    {shipAddress.phone && (
+                      <div>
+                        <span className="text-neutral-500 font-medium">Phone: </span>
+                        <span className="text-neutral-900 tabular-nums">{shipAddress.phone}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-neutral-200 flex items-center justify-between gap-2 bg-neutral-50 px-3 py-2 border border-neutral-200">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600">
+                Place of Supply
+              </span>
+              <span className="text-xs font-bold text-neutral-950">
+                {placeOfSupplyInfo.formatted}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. GST-Compliant Line Items Table */}
+        <section className="border-b border-neutral-900 overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
             <thead>
-              <tr className="border-b border-[var(--border-color)]">
-                <th className="pb-3 text-left text-xs text-[var(--text-muted)]">#</th>
-                <th className="pb-3 text-left text-xs text-[var(--text-muted)]">Part No.</th>
-                <th className="pb-3 text-left text-xs text-[var(--text-muted)]">HSN</th>
-                <th className="pb-3 text-left text-xs text-[var(--text-muted)]">Product</th>
-                <th className="pb-3 text-right text-xs text-[var(--text-muted)]">Qty</th>
-                <th className="pb-3 text-right text-xs text-[var(--text-muted)]">Unit Price</th>
-                <th className="pb-3 text-right text-xs text-[var(--text-muted)]">GST</th>
-                <th className="pb-3 text-right text-xs text-[var(--text-muted)]">Total</th>
+              <tr className="bg-neutral-950 text-white print-exact">
+                <th className="py-2.5 px-2.5 text-left font-bold border-r border-neutral-700 w-9">#</th>
+                <th className="py-2.5 px-3 text-left font-bold border-r border-neutral-700">
+                  Item Description &amp; Part No.
+                </th>
+                <th className="py-2.5 px-2.5 text-center font-bold border-r border-neutral-700 whitespace-nowrap">
+                  HSN/SAC
+                </th>
+                <th className="py-2.5 px-2.5 text-right font-bold border-r border-neutral-700 w-12">
+                  Qty
+                </th>
+                <th className="py-2.5 px-2.5 text-right font-bold border-r border-neutral-700 whitespace-nowrap">
+                  Rate (Excl. Tax)
+                </th>
+                <th className="py-2.5 px-2.5 text-right font-bold border-r border-neutral-700 whitespace-nowrap">
+                  Taxable Value
+                </th>
+                <th className="py-2.5 px-2 text-right font-bold border-r border-neutral-700 whitespace-nowrap">
+                  GST %
+                </th>
+                <th className="py-2.5 px-2.5 text-right font-bold border-r border-neutral-700 whitespace-nowrap">
+                  GST Amount
+                </th>
+                <th className="py-2.5 px-3 text-right font-bold whitespace-nowrap">
+                  Total (Incl. Tax)
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--border-color)]">
-              {invoice.order.items.map((item, i) => (
-                <Fragment key={i}>
-                  <tr>
-                    <td className="py-3 text-[var(--text-muted)] text-sm">{i + 1}</td>
-                    <td className="py-3 text-[var(--text-muted)] text-sm font-mono">{item.product.partNumber}</td>
-                    <td className="py-3 text-[var(--text-muted)] text-sm font-mono">{item.product.hsnCode || "—"}</td>
-                    <td className="py-3 text-[var(--text-primary)] text-sm">
-                      {item.product.name}
+            <tbody className="divide-y divide-neutral-300">
+              {computedLines.map(({ item, hsnCode, rateExclTax, taxableValue, gstAmount, totalInclTax }, idx) => (
+                <Fragment key={`${item.product.partNumber}-${idx}`}>
+                  <tr className="hover:bg-neutral-50/70">
+                    <td className="py-2.5 px-2.5 text-neutral-600 align-top border-r border-neutral-200 tabular-nums">
+                      {idx + 1}
+                    </td>
+                    <td className="py-2.5 px-3 align-top border-r border-neutral-200">
+                      <div className="font-semibold text-neutral-950 leading-snug">
+                        {item.product.name}
+                      </div>
+                      <div className="text-[11px] text-neutral-600 mt-0.5 font-mono">
+                        Part No: {item.product.partNumber}
+                        {item.variantLabel ? ` · ${item.variantLabel}` : ""}
+                      </div>
                       {item.product.countryOfOrigin && (
-                        <div className="text-[var(--text-muted)] text-12">Origin: {item.product.countryOfOrigin}</div>
+                        <div className="text-[10px] text-neutral-500 mt-0.5">
+                          Country of Origin: {item.product.countryOfOrigin}
+                        </div>
                       )}
                     </td>
-                    <td className="py-3 text-right text-[var(--text-secondary)] text-sm">{item.quantity}</td>
-                    <td className="py-3 text-right text-[var(--text-secondary)] text-sm">{formatCurrency(item.unitPrice)}</td>
-                    <td className="py-3 text-right text-[var(--text-secondary)] text-sm">{item.gstRate}%</td>
-                    <td className="py-3 text-right text-[var(--text-primary)] font-bold text-sm">{formatCurrency(item.total)}</td>
+                    <td className="py-2.5 px-2.5 text-center font-mono text-neutral-800 align-top border-r border-neutral-200">
+                      {hsnCode}
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-neutral-900 align-top border-r border-neutral-200 tabular-nums">
+                      {item.quantity}
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-neutral-900 align-top border-r border-neutral-200 tabular-nums whitespace-nowrap">
+                      {formatCurrency(rateExclTax)}
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-neutral-900 align-top border-r border-neutral-200 tabular-nums whitespace-nowrap">
+                      {formatCurrency(taxableValue)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-neutral-800 align-top border-r border-neutral-200 tabular-nums">
+                      {item.isSchemeItem ? "0%" : `${item.gstRate}%`}
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-neutral-900 align-top border-r border-neutral-200 tabular-nums whitespace-nowrap">
+                      {formatCurrency(gstAmount)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold text-neutral-950 align-top tabular-nums whitespace-nowrap">
+                      {formatCurrency(totalInclTax)}
+                    </td>
                   </tr>
                   {item.isSchemeItem && (
-                    <tr>
-                      <td colSpan={7} className="pb-3 text-right text-amber-500 text-xs italic">
-                        Less: Scheme Discount (GST Benefit — Sec. 15(3))
+                    <tr className="bg-amber-50/50">
+                      <td className="py-2 px-2.5 border-r border-neutral-200" />
+                      <td colSpan={4} className="py-2 px-3 text-right text-amber-900 italic font-medium border-r border-neutral-200">
+                        Less: Scheme Discount (100% GST Benefit — Sec. 15(3))
                       </td>
-                      <td className="pb-3 text-right text-amber-500 text-xs font-bold">
+                      <td className="py-2 px-2.5 text-right text-amber-900 font-semibold border-r border-neutral-200 tabular-nums whitespace-nowrap">
+                        -{formatCurrency(item.schemeDiscountAmount)}
+                      </td>
+                      <td className="py-2 px-2 border-r border-neutral-200" />
+                      <td className="py-2 px-2.5 text-right text-amber-900 border-r border-neutral-200 tabular-nums">
+                        {formatCurrency(0)}
+                      </td>
+                      <td className="py-2 px-3 text-right text-amber-900 font-bold tabular-nums whitespace-nowrap">
                         -{formatCurrency(item.schemeDiscountAmount)}
                       </td>
                     </tr>
@@ -309,60 +619,187 @@ export function InvoiceView({ invoice }: { invoice: InvoiceData }) {
                 </Fragment>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="border-t border-neutral-900 bg-neutral-100 font-bold text-neutral-950">
+                <td colSpan={3} className="py-2 px-3 text-right border-r border-neutral-300 uppercase text-[11px] tracking-wider">
+                  Items Total
+                </td>
+                <td className="py-2 px-2.5 text-right border-r border-neutral-300 tabular-nums">
+                  {totalQty}
+                </td>
+                <td className="py-2 px-2.5 border-r border-neutral-300" />
+                <td className="py-2 px-2.5 text-right border-r border-neutral-300 tabular-nums whitespace-nowrap">
+                  {formatCurrency(invoice.subtotal)}
+                </td>
+                <td className="py-2 px-2 border-r border-neutral-300" />
+                <td className="py-2 px-2.5 text-right border-r border-neutral-300 tabular-nums whitespace-nowrap">
+                  {formatCurrency(invoice.gstAmount)}
+                </td>
+                <td className="py-2 px-3 text-right tabular-nums whitespace-nowrap">
+                  {formatCurrency(lineItemsTotal)}
+                </td>
+              </tr>
+            </tfoot>
           </table>
+        </section>
 
-          {/* Totals */}
-          <div className="flex justify-end">
-            <div className="w-64 space-y-2">
-              <div className="flex justify-between text-sm">
-                <span className="text-[var(--text-muted)]">Subtotal (excl. GST)</span>
-                <span className="text-[var(--text-primary)]">{formatCurrency(invoice.subtotal)}</span>
-              </div>
-              <div className="flex justify-between text-sm">
-                <span className="text-[var(--text-muted)]">GST Amount</span>
-                <span className="text-[var(--text-primary)]">{formatCurrency(invoice.gstAmount)}</span>
-              </div>
-              {invoice.igstAmount > 0 ? (
-                <div className="flex justify-between text-xs pl-3">
-                  <span className="text-[var(--text-muted)]">IGST</span>
-                  <span className="text-[var(--text-secondary)]">{formatCurrency(invoice.igstAmount)}</span>
+        {/* 4. Tax Summary, Totals & Amount in Words */}
+        <section className="grid grid-cols-1 md:grid-cols-12 border-b border-neutral-900">
+          {/* Left: Amount in Words, Payment Summary & Declaration */}
+          <div className="md:col-span-7 p-5 md:border-r border-b md:border-b-0 border-neutral-900 flex flex-col justify-between gap-4">
+            <div className="space-y-4">
+              {/* Amount Chargeable in Words */}
+              <div className="bg-neutral-50 border border-neutral-300 p-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                  Amount Chargeable (in words)
                 </div>
-              ) : (
-                <>
-                  <div className="flex justify-between text-xs pl-3">
-                    <span className="text-[var(--text-muted)]">CGST</span>
-                    <span className="text-[var(--text-secondary)]">{formatCurrency(invoice.cgstAmount)}</span>
-                  </div>
-                  <div className="flex justify-between text-xs pl-3">
-                    <span className="text-[var(--text-muted)]">SGST</span>
-                    <span className="text-[var(--text-secondary)]">{formatCurrency(invoice.sgstAmount)}</span>
-                  </div>
-                </>
-              )}
-              <div className="flex justify-between bg-[var(--accent)] px-4 py-2 rounded-sm font-bold">
-                <span className="text-[var(--text-primary)]">Grand Total</span>
-                <span className="text-[var(--text-primary)]">{formatCurrency(invoice.grandTotal)}</span>
-              </div>
-              <div className="flex justify-between text-sm pt-2">
-                <span className="text-[var(--text-muted)]">Amount Paid</span>
-                <span className="text-green-400 font-semibold">{formatCurrency(invoice.order.amountPaid)}</span>
-              </div>
-              {invoice.order.amountDue > 0 && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-[var(--text-muted)]">Balance Due</span>
-                  <span className="text-yellow-400 font-semibold">{formatCurrency(invoice.order.amountDue)}</span>
+                <div className="text-xs font-bold text-neutral-950 mt-1">
+                  {amountInWordsINR(invoice.grandTotal)}
                 </div>
-              )}
+              </div>
+
+              {/* Payment Summary */}
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2">
+                  Payment Summary
+                </div>
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs border border-neutral-200 p-3">
+                  <div className="text-neutral-600">Payment Mode</div>
+                  <div className="font-semibold text-neutral-950 text-right">
+                    {formatPaymentMode(invoice.order.paymentType)}
+                  </div>
+                  <div className="text-neutral-600">Amount Paid</div>
+                  <div className="font-semibold text-emerald-700 text-right tabular-nums">
+                    {formatCurrency(invoice.order.amountPaid)}
+                  </div>
+                  <div className="text-neutral-600">Balance Due</div>
+                  <div
+                    className={`font-semibold text-right tabular-nums ${
+                      invoice.order.amountDue > 0 ? "text-[#DC2626]" : "text-neutral-900"
+                    }`}
+                  >
+                    {formatCurrency(invoice.order.amountDue)}
+                  </div>
+                  {invoice.order.transactionRef && (
+                    <>
+                      <div className="text-neutral-600">Transaction Ref</div>
+                      <div className="font-mono font-semibold text-neutral-950 text-right break-all">
+                        {invoice.order.transactionRef}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* GST Declaration */}
+            <div className="pt-2 border-t border-neutral-200">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-1">
+                Declaration
+              </div>
+              <p className="text-[11px] text-neutral-700 leading-relaxed">
+                We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.
+              </p>
             </div>
           </div>
 
-          {/* Footer */}
-          <div className="mt-12 pt-6 border-t border-[var(--border-color)] text-center text-gray-600 text-xs">
-            <p>This is a computer-generated invoice. No signature required.</p>
-            <p className="mt-1">Thank you for your business!</p>
+          {/* Right: Totals Box */}
+          <div className="md:col-span-5 flex flex-col justify-between bg-neutral-50/40">
+            <div className="p-5 space-y-2.5 text-xs">
+              <div className="flex justify-between gap-4">
+                <span className="text-neutral-600 font-medium">Taxable Subtotal</span>
+                <span className="font-semibold text-neutral-950 tabular-nums">
+                  {formatCurrency(invoice.subtotal)}
+                </span>
+              </div>
+
+              {intraState ? (
+                <>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-neutral-600 font-medium">
+                      CGST{uniformGstRate !== null ? ` (${uniformGstRate / 2}%)` : ""}
+                    </span>
+                    <span className="font-semibold text-neutral-900 tabular-nums">
+                      {formatCurrency(displayCgst)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-neutral-600 font-medium">
+                      SGST{uniformGstRate !== null ? ` (${uniformGstRate / 2}%)` : ""}
+                    </span>
+                    <span className="font-semibold text-neutral-900 tabular-nums">
+                      {formatCurrency(displaySgst)}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="flex justify-between gap-4">
+                  <span className="text-neutral-600 font-medium">
+                    IGST{uniformGstRate !== null ? ` (${uniformGstRate}%)` : ""}
+                  </span>
+                  <span className="font-semibold text-neutral-900 tabular-nums">
+                    {formatCurrency(displayIgst)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex justify-between gap-4 pt-2 border-t border-neutral-200">
+                <div>
+                  <div className="text-neutral-600 font-medium">Shipping &amp; Handling</div>
+                  <div className="text-[10px] text-neutral-500">
+                    {shippingCost > 0
+                      ? "Freight / Courier (incl. GST if applicable)"
+                      : "Free Delivery"}
+                  </div>
+                </div>
+                <span className="font-semibold text-neutral-900 tabular-nums">
+                  {formatCurrency(shippingCost)}
+                </span>
+              </div>
+
+              {duesCollected > 0 && (
+                <div className="flex justify-between gap-4">
+                  <span className="text-neutral-600 font-medium">Previous Dues Settled</span>
+                  <span className="font-semibold text-neutral-900 tabular-nums">
+                    {formatCurrency(duesCollected)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Grand Total Highlight */}
+            <div className="bg-neutral-950 text-white px-5 py-3.5 border-t-2 border-[#DC2626] flex items-center justify-between gap-4 print-exact">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider">Grand Total</div>
+                <div className="text-[10px] text-neutral-300">Inclusive of all taxes</div>
+              </div>
+              <div className="text-lg font-black tabular-nums">
+                {formatCurrency(invoice.grandTotal)}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        </section>
+
+        {/* 5. Footer & Authorized Signatory */}
+        <footer className="grid grid-cols-1 md:grid-cols-12">
+          <div className="md:col-span-7 p-5 flex flex-col justify-end md:border-r border-b md:border-b-0 border-neutral-900">
+            <p className="text-[11px] font-semibold text-neutral-800">
+              Subject to New Delhi Jurisdiction. This is a computer-generated Tax Invoice.
+            </p>
+          </div>
+          <div className="md:col-span-5 p-5 flex flex-col justify-between items-end text-right min-h-[110px]">
+            <div className="text-xs font-bold text-neutral-950 uppercase">
+              For {seller.legalName}
+            </div>
+            <div className="my-3 px-3 py-1 border border-dashed border-neutral-300 text-[10px] font-mono uppercase tracking-wider text-neutral-500">
+              Digitally Verified Tax Invoice
+            </div>
+            <div className="text-xs font-semibold text-neutral-800 border-t border-neutral-400 pt-1 px-2">
+              Authorized Signatory
+            </div>
+          </div>
+        </footer>
+      </article>
     </div>
   );
 }

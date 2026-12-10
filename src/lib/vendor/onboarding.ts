@@ -96,7 +96,7 @@ export const saveBusiness = (body: {
   businessName: string;
   businessType: string;
   pan: string;
-  gstin: string;
+  gstin?: string | null;
   address: string;
   state: string;
   city: string;

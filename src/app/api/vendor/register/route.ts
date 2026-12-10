@@ -12,6 +12,7 @@ import { normalizeIndianMobile } from "@/lib/phone";
 import { validatePartCategoryIds } from "@/lib/catalog/part-categories";
 import { MAX_PART_CATEGORY_IDS } from "@/lib/catalog/part-category-selection";
 import { VEHICLE_SEGMENT_VALUES } from "@/lib/catalog/vehicle-segments";
+import { optionalGstinSchema } from "@/lib/gst/gstin";
 
 const schema = z.object({
   companyName: z.string().min(2),
@@ -27,7 +28,7 @@ const schema = z.object({
   companyAddress: z.string().optional().or(z.literal("")),
   shopAddress: z.string().optional().or(z.literal("")),
   pincode: z.string().regex(/^[0-9]{6}$/).optional().or(z.literal("")),
-  gstNumber: z.string().optional(),
+  gstNumber: optionalGstinSchema,
   panNumber: z.string().optional(),
   aadhaarNumber: z.string().regex(/^[0-9]{12}$/).optional().or(z.literal("")),
   website: z.string().optional(),
@@ -98,7 +99,7 @@ export async function POST(req: NextRequest) {
             address: data.shopAddress || data.companyAddress || null,
             pincode: data.pincode || null,
             status: "PENDING",
-            gstNumber: data.gstNumber || null,
+            gstNumber: data.gstNumber ?? null,
             panNumber: data.panNumber || null,
             aadhaarNumber: data.aadhaarNumber ? encrypt(data.aadhaarNumber) : null,
             website: data.website || null,
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, userId: user.id, email: user.email });
   } catch (error) {
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: "Invalid form data" }, { status: 400 });
+      return NextResponse.json({ error: error.issues[0]?.message || "Invalid form data" }, { status: 400 });
     }
     console.error("Vendor registration error:", error);
     return NextResponse.json({ error: "Registration failed" }, { status: 500 });

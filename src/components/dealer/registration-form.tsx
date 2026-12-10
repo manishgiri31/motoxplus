@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircle } from "lucide-react";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 
 const INDIAN_STATES = [
   "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
@@ -44,14 +45,22 @@ export function DealerRegistrationForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setStatus("loading");
     setErrorMsg("");
+
+    const normalizedGstin = normalizeGstin(formData.gstNumber);
+    if (normalizedGstin && !isWellFormedGstin(normalizedGstin)) {
+      setErrorMsg("Enter a valid 15-character GSTIN");
+      setStatus("error");
+      return;
+    }
+
+    setStatus("loading");
 
     try {
       const res = await fetch("/api/dealer/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, gstNumber: normalizedGstin }),
       });
 
       const data = await res.json();
@@ -138,16 +147,14 @@ export function DealerRegistrationForm() {
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="text-[var(--text-muted)] text-xs block mb-2">
-              GST Number
+              GSTIN (Optional)
             </label>
             <input
               type="text"
-              required
-              pattern="^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$"
               value={formData.gstNumber}
-              onChange={(e) => update("gstNumber", e.target.value.toUpperCase())}
+              onChange={(e) => update("gstNumber", e.target.value.toUpperCase().replace(/\s/g, ""))}
               className="w-full themed-input border focus:border-red-600/60 rounded-xl px-4 py-3 text-sm outline-none transition-colors font-mono"
-              placeholder="22AAAAA0000A1Z5"
+              placeholder="GSTIN (Optional)"
               maxLength={15}
             />
             <div className="text-gray-600 text-xs mt-1">Optional — provide if registered</div>

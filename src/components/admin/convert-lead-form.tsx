@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { X, UserCheck } from "lucide-react";
+import { isWellFormedGstin, normalizeGstin } from "@/lib/gst/gstin";
 
 interface Props {
   leadId: string;
@@ -40,13 +41,18 @@ export function ConvertLeadForm({ leadId, companyName, ownerName, email, onClose
       setError("Password must be at least 8 characters");
       return;
     }
+    const normalizedGstin = normalizeGstin(form.gstNumber);
+    if (normalizedGstin && !isWellFormedGstin(normalizedGstin)) {
+      setError("Enter a valid 15-character GSTIN");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`/api/crm/leads/${leadId}/convert`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          gstNumber: form.gstNumber,
+          gstNumber: normalizedGstin,
           address: form.address,
           pincode: form.pincode,
           creditLimit: form.creditLimit || undefined,
@@ -83,8 +89,8 @@ export function ConvertLeadForm({ leadId, companyName, ownerName, email, onClose
           {error && <div className="bg-red-900/20 border border-red-800 text-red-400 px-3 py-2 rounded-sm text-sm">{error}</div>}
 
           <div>
-            <label className="block text-xs text-[var(--text-muted)] mb-1.5">GST Number *</label>
-            <input required className="themed-input w-full" value={form.gstNumber} onChange={(e) => set("gstNumber", e.target.value)} placeholder="22AAAAA0000A1Z5" maxLength={15} />
+            <label className="block text-xs text-[var(--text-muted)] mb-1.5">GSTIN (Optional)</label>
+            <input className="themed-input w-full font-mono" value={form.gstNumber} onChange={(e) => set("gstNumber", e.target.value.toUpperCase().replace(/\s/g, ""))} placeholder="GSTIN (Optional)" maxLength={15} />
           </div>
 
           <div>

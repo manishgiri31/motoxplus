@@ -117,9 +117,7 @@ export default async function VendorDetailPage(props: { params: Promise<{ id: st
                 label="Location"
                 value={`${vendor.address}, ${vendor.city}, ${vendor.state} — ${vendor.pincode}`}
               />
-              {vendor.gstNumber && (
-                <InfoRow icon={Building2} label="GST" value={vendor.gstNumber} mono />
-              )}
+              <InfoRow icon={Building2} label="GST" value={vendor.gstNumber || "Not provided"} mono={!!vendor.gstNumber} />
               {vendor.panNumber && (
                 <InfoRow icon={Building2} label="PAN" value={vendor.panNumber} mono />
               )}

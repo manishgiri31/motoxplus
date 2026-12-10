@@ -99,7 +99,7 @@ export function Footer() {
   const phone = process.env.NEXT_PUBLIC_COMPANY_PHONE || "+91 88168 12379";
   const email = process.env.NEXT_PUBLIC_COMPANY_EMAIL || "info@motoxplus.com";
   return (
-    <footer className="bg-store-bg-alt pb-24 pt-5 bp-md:pb-10 font-store text-12 text-store-ink-2">
+    <footer className="site-footer bg-store-bg-alt pb-24 pt-5 bp-md:pb-10 font-store text-12 text-store-ink-2 print:hidden">
       <div className="mx-auto w-[calc(100%-32px)] max-w-page bp-md:w-[min(100%-48px,1260px)]">
         <p className="border-b border-store-line pb-4">
           Spare parts and accessories for two-wheelers, manufactured in India.{" "}

@@ -43,6 +43,27 @@ describe("computeGstSplit", () => {
     );
   });
 
+  it("computes CGST+SGST vs IGST from address state when buyerGstin is null or absent", () => {
+    expect(computeGstSplit({ placeOfSupply: "Delhi", buyerGstin: null, sellerState: "Delhi", gstAmount: 180 })).toEqual({
+      cgstAmount: 90,
+      sgstAmount: 90,
+      igstAmount: 0,
+    });
+    expect(computeGstSplit({ placeOfSupply: "Maharashtra", buyerGstin: null, sellerState: "Delhi", gstAmount: 180 })).toEqual({
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 180,
+    });
+  });
+
+  it("falls back to buyerGstin state prefix only when placeOfSupply state is missing", () => {
+    expect(computeGstSplit({ placeOfSupply: "", buyerGstin: "27AAPFU0939F1ZV", sellerState: "Delhi", gstAmount: 180 })).toEqual({
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 180,
+    });
+  });
+
   // The whole point of the fix: cgst + sgst + igst must equal gstAmount for
   // every input, including odd-paisa amounts that don't split evenly.
   describe("cgst + sgst + igst always reconciles to gstAmount", () => {

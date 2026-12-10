@@ -196,7 +196,7 @@ export default async function DealerDashboardPage() {
             </div>
             <div className="space-y-3">
               {[
-                { label: "GST Number", value: dealer.gstNumber, mono: true },
+                { label: "GST Number", value: dealer.gstNumber || "Not provided", mono: !!dealer.gstNumber },
                 { label: "State", value: dealer.state },
                 { label: "City", value: dealer.city },
               ].map((item) => (

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkDealerGstin, GSTIN_REQUIRED_MESSAGE } from "./dealer-gstin";
+import { checkDealerGstin } from "./dealer-gstin";
 import type { GstinCheck } from "./verify-gstin";
 
 const GSTIN = "27AAPFU0939F1ZV";
@@ -8,9 +8,28 @@ const result = (over: Partial<GstinCheck>): GstinCheck => ({
 });
 
 describe("checkDealerGstin", () => {
-  it("requires a GSTIN for a dealer (B2B) account", async () => {
+  it("allows null, undefined, empty, and whitespace-only GSTINs, normalizing to null without calling verify", async () => {
     const verify = vi.fn();
-    expect(await checkDealerGstin("  ", verify)).toEqual({ ok: false, error: GSTIN_REQUIRED_MESSAGE, status: 400 });
+    for (const empty of [null, undefined, "", "  "]) {
+      const r = await checkDealerGstin(empty, verify);
+      expect(r).toEqual({
+        ok: true,
+        gstin: null,
+        dealerFields: {
+          gstNumber: null,
+          gstVerified: false,
+          gstVerifiedAt: null,
+          gstVerificationStatus: null,
+          gstVerificationSource: null,
+          gstLegalName: null,
+          gstTradeName: null,
+          gstRegistrationStatus: null,
+          gstPrincipalAddress: null,
+          gstLastCheckedAt: null,
+          gstCheckAttempts: 0,
+        },
+      });
+    }
     expect(verify).not.toHaveBeenCalled();
   });
 
@@ -55,6 +74,5 @@ describe("checkDealerGstin", () => {
       const r = await checkDealerGstin(GSTIN, async () => result({ status }));
       if (!r.ok) expect(r.error).toMatch(/gst/i);
     }
-    expect(GSTIN_REQUIRED_MESSAGE).toMatch(/gst/i);
   });
 });

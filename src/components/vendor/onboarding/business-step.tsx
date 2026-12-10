@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Field, FormGrid, Input, Select, Textarea } from "@/components/ui/field";
 import { BUSINESS_TYPES, INDIAN_STATES, businessSchema } from "@/lib/seller/registration";
+import { normalizeGstin } from "@/lib/gst/gstin";
 import { saveBusiness, type VendorApplication } from "@/lib/vendor/onboarding";
 import { errorsFrom, useApplication } from "./application-context";
 import { Banner, StepActions, StepPage } from "./step-page";
@@ -47,7 +48,12 @@ function BusinessForm({ app }: { app: VendorApplication }) {
   const locked = !app.editable;
 
   const on = (k: keyof Values) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    const value = k === "pan" || k === "gstin" ? e.target.value.toUpperCase() : e.target.value;
+    const value =
+      k === "gstin"
+        ? e.target.value.toUpperCase().replace(/\s/g, "")
+        : k === "pan"
+          ? e.target.value.toUpperCase()
+          : e.target.value;
     setV((s) => ({ ...s, [k]: value }));
     setErrors((er) => ({ ...er, [k]: "" }));
   };
@@ -72,7 +78,7 @@ function BusinessForm({ app }: { app: VendorApplication }) {
     }
     setBusy(true);
     try {
-      const next = await saveBusiness({ ...v, pan: v.pan.trim(), gstin: v.gstin.trim() });
+      const next = await saveBusiness({ ...v, pan: v.pan.trim(), gstin: normalizeGstin(v.gstin) });
       set(next);
       router.push("/vendor/onboarding/categories");
     } catch (err) {
@@ -110,8 +116,8 @@ function BusinessForm({ app }: { app: VendorApplication }) {
           <Field label="Business PAN" name="pan" required error={errors.pan} hint="10 characters, e.g. ABCDE1234F">
             <Input value={v.pan} onChange={on("pan")} maxLength={10} autoCapitalize="characters" spellCheck={false} className="font-mono uppercase" />
           </Field>
-          <Field label="GSTIN" name="gstin" error={errors.gstin} hint="Leave empty only if your business is not GST-registered" span={2}>
-            <Input value={v.gstin} onChange={on("gstin")} maxLength={15} autoCapitalize="characters" spellCheck={false} className="font-mono uppercase" />
+          <Field label="GSTIN (Optional)" name="gstin" error={errors.gstin} hint="Optional — provide only if your business is GST-registered" span={2}>
+            <Input value={v.gstin} onChange={on("gstin")} placeholder="GSTIN (Optional)" maxLength={15} autoCapitalize="characters" spellCheck={false} className="font-mono uppercase" />
           </Field>
           <Field label="Registered business address" name="address" required error={errors.address} span={2}>
             <Textarea value={v.address} onChange={on("address")} rows={3} maxLength={300} autoComplete="street-address" />

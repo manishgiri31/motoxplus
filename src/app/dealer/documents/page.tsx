@@ -26,6 +26,8 @@ export default async function DealerDocumentsPage() {
   if (!dealer) redirect("/login");
 
   const docMap = Object.fromEntries(dealer.documents.map((d) => [d.documentType, d]));
+  const hasGstin = !!dealer.gstNumber || !!docMap.GST_CERTIFICATE;
+  const visibleDocTypes = DOCUMENT_TYPES.filter((t) => t !== "GST_CERTIFICATE" || hasGstin);
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-8 space-y-6">
@@ -33,7 +35,7 @@ export default async function DealerDocumentsPage() {
       <div>
         <h1 className="text-2xl font-bold text-[var(--text-primary)]">Documents</h1>
         <p className="text-sm text-[var(--text-muted)] mt-1">
-          Upload verification documents to complete your dealer profile.
+          Optional verification documents for your dealer profile. You can place orders without uploading any documents.
         </p>
       </div>
 
@@ -41,7 +43,7 @@ export default async function DealerDocumentsPage() {
       <div className="flex items-start gap-3 rounded-sm border border-blue-500/30 bg-blue-500/10 px-4 py-3">
         <Info className="w-4 h-4 text-blue-400 flex-shrink-0 mt-0.5" />
         <div className="text-xs text-blue-300 space-y-1">
-          <p className="font-medium">Document verification speeds up order approvals</p>
+          <p className="font-medium">All documents are optional</p>
           <p className="text-blue-400">
             All documents are stored securely and only accessible to MOTOXPLUS admin team.
             Files are encrypted and accessible only via time-limited links.
@@ -53,16 +55,16 @@ export default async function DealerDocumentsPage() {
       <div className="flex items-center gap-2 rounded-sm border border-[var(--border-color)] bg-[var(--bg-card)] px-4 py-3">
         <ShieldCheck className="w-5 h-5 text-[var(--text-muted)]" />
         <span className="text-sm text-[var(--text-secondary)]">
-          {dealer.documents.length} of {DOCUMENT_TYPES.length} documents uploaded
+          {dealer.documents.length} of {visibleDocTypes.length} optional documents uploaded
         </span>
-        {dealer.documents.length === DOCUMENT_TYPES.length && (
+        {dealer.documents.length === visibleDocTypes.length && (
           <span className="ml-auto text-xs text-green-500 font-medium">All complete</span>
         )}
       </div>
 
       {/* Document uploaders */}
       <div className="space-y-3">
-        {DOCUMENT_TYPES.map((docType) => {
+        {visibleDocTypes.map((docType) => {
           const existing = docMap[docType];
           return (
             <DocumentUploader

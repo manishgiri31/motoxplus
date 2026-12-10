@@ -9,6 +9,17 @@ afterEach(() => {
 });
 
 describe("verifyGstin", () => {
+  it("skips the Java service and returns PENDING when GSTIN is null, undefined, or blank", async () => {
+    vi.stubEnv("INTERNAL_API_TOKEN", "t".repeat(40));
+    const f = vi.fn();
+    for (const empty of [null, undefined, "", "   "]) {
+      const r = await verifyGstin(empty, f as unknown as typeof fetch);
+      expect(r.status).toBe("PENDING");
+      expect(r.gstin).toBe("");
+    }
+    expect(f).not.toHaveBeenCalled();
+  });
+
   it("is PENDING (never verified) without the internal token", async () => {
     vi.stubEnv("INTERNAL_API_TOKEN", "");
     vi.spyOn(console, "warn").mockImplementation(() => {});
