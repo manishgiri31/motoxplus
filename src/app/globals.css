@@ -714,8 +714,10 @@ a[role="button"]:not(:disabled):active {
   .admin-sidebar,
   .dealer-sidebar,
   .account-sidebar,
+  .vendor-sidebar,
   aside,
   header.site-header,
+  footer.site-footer,
   nav[aria-label="Breadcrumb"],
   .no-print {
     display: none !important;

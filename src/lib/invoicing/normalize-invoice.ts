@@ -21,6 +21,7 @@ interface RawInvoiceInput {
     gstTradeName: string | null;
     address: string | null;
     companyAddress: string | null;
+    shopAddress?: string | null;
     city: string;
     state: string;
     pincode: string | null;
@@ -101,7 +102,7 @@ export function normalizeInvoiceForView(invoice: RawInvoiceInput): InvoiceViewDa
             ? `${dealer.companyName} (${dealer.gstTradeName})`
             : dealer.companyName,
         subName: null,
-        address: dealer.address ?? dealer.companyAddress ?? "",
+        address: dealer.address?.trim() || dealer.shopAddress?.trim() || dealer.companyAddress?.trim() || "",
         city: dealer.city,
         state: dealer.state,
         pincode: dealer.pincode ?? "",
@@ -109,24 +110,24 @@ export function normalizeInvoiceForView(invoice: RawInvoiceInput): InvoiceViewDa
         phone: dealer.phone,
       }
     : {
-        name: order.deliveryName ?? customer?.user.name ?? "Customer",
+        name: order.deliveryName?.trim() || customer?.user.name?.trim() || "Customer",
         businessName: null,
         subName: null,
-        address: order.shippingAddress ?? "",
-        city: order.deliveryCity ?? "",
-        state: order.deliveryState ?? "",
-        pincode: order.deliveryPincode ?? "",
+        address: order.shippingAddress?.trim() || "",
+        city: order.deliveryCity?.trim() || "",
+        state: order.deliveryState?.trim() || "",
+        pincode: order.deliveryPincode?.trim() || "",
         gstNumber: null,
-        phone: order.deliveryPhone ?? "",
+        phone: order.deliveryPhone?.trim() || "",
       };
 
   const shipTo = {
-    name: order.deliveryName ?? billTo.name,
-    address: order.shippingAddress ?? billTo.address,
-    city: order.deliveryCity ?? billTo.city,
-    state: order.deliveryState ?? billTo.state,
-    pincode: order.deliveryPincode ?? billTo.pincode,
-    phone: order.deliveryPhone ?? billTo.phone,
+    name: order.deliveryName?.trim() || billTo.name,
+    address: order.shippingAddress?.trim() || billTo.address,
+    city: order.deliveryCity?.trim() || billTo.city,
+    state: order.deliveryState?.trim() || billTo.state,
+    pincode: order.deliveryPincode?.trim() || billTo.pincode,
+    phone: order.deliveryPhone?.trim() || billTo.phone,
   };
 
   return {

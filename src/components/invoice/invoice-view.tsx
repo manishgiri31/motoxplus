@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, ExternalLink, Printer } from "lucide-react";
 import { formatCurrency, formatDate, roundToPaise } from "@/lib/utils";
 import { amountInWordsINR } from "@/lib/tax/amount-in-words";
-import { isIntraStateTaxSplit } from "@/lib/tax/gst-split";
+import { computeGstSplit, isIntraStateTaxSplit } from "@/lib/tax/gst-split";
 import { resolveGstStateInfo } from "@/lib/tax/state-codes";
 import { getFallbackSellerInfo, type SellerInvoiceInfo } from "@/lib/tax/seller-config";
 
@@ -166,17 +166,51 @@ export function InvoiceView({
       };
   const sameAsBilling = isSameShippingAddress(invoice.billTo, invoice.shipTo);
   const shipToState = resolveGstStateInfo(shipAddress.state);
+  const placeOfSupplySource =
+    invoice.placeOfSupply || shipAddress.state || invoice.billTo.state;
   const placeOfSupplyInfo = resolveGstStateInfo(
-    invoice.placeOfSupply || shipAddress.state || invoice.billTo.state
+    placeOfSupplySource,
+    invoice.billTo.gstNumber
   );
 
   const intraState = isIntraStateTaxSplit({
     cgstAmount: invoice.cgstAmount,
     sgstAmount: invoice.sgstAmount,
     igstAmount: invoice.igstAmount,
-    placeOfSupply: invoice.placeOfSupply || shipAddress.state || invoice.billTo.state,
+    placeOfSupply: placeOfSupplySource,
     sellerState: seller.stateCode || seller.stateName,
   });
+
+  // Legacy invoices created before cgstAmount/sgstAmount/igstAmount were persisted
+  // carry only gstAmount; derive the split from placeOfSupply so totals reconcile.
+  const hasStoredSplit =
+    invoice.cgstAmount > 0 || invoice.sgstAmount > 0 || invoice.igstAmount > 0;
+  let displayCgst = invoice.cgstAmount;
+  let displaySgst = invoice.sgstAmount;
+  let displayIgst = invoice.igstAmount;
+  if (!hasStoredSplit && invoice.gstAmount > 0) {
+    try {
+      const derived = computeGstSplit({
+        placeOfSupply: placeOfSupplySource,
+        buyerGstin: invoice.billTo.gstNumber,
+        sellerState: seller.stateCode || seller.stateName,
+        gstAmount: invoice.gstAmount,
+      });
+      displayCgst = derived.cgstAmount;
+      displaySgst = derived.sgstAmount;
+      displayIgst = derived.igstAmount;
+    } catch {
+      if (intraState) {
+        displayCgst = roundToPaise(invoice.gstAmount / 2);
+        displaySgst = roundToPaise(invoice.gstAmount - displayCgst);
+        displayIgst = 0;
+      } else {
+        displayCgst = 0;
+        displaySgst = 0;
+        displayIgst = roundToPaise(invoice.gstAmount);
+      }
+    }
+  }
 
   const shippingCost = roundToPaise(invoice.order.shippingCost ?? 0);
   const duesCollected = roundToPaise(invoice.order.duesCollected ?? 0);
@@ -278,7 +312,7 @@ export function InvoiceView({
             className="inline-flex items-center gap-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold px-4 py-2.5 rounded-sm transition-colors text-sm shadow-sm cursor-pointer"
           >
             <Printer className="w-4 h-4" />
-            Print / Download PDF
+            Print / Save PDF
           </button>
         </div>
       </div>
@@ -325,11 +359,16 @@ export function InvoiceView({
                   <span className="text-neutral-500 font-medium">Reg. Type: </span>
                   <span className="font-semibold text-neutral-900">{seller.registrationType}</span>
                 </div>
+                <div>
+                  <span className="text-neutral-500 font-medium">Phone: </span>
+                  <span className="font-semibold text-neutral-900 tabular-nums">{seller.phone}</span>
+                </div>
                 <div className="sm:col-span-2 text-neutral-700">
-                  <span className="text-neutral-500 font-medium">Support: </span>
-                  <span>{seller.website}</span>
+                  <span className="text-neutral-500 font-medium">Email: </span>
+                  <span>{seller.email}</span>
                   <span className="mx-1.5 text-neutral-400">|</span>
-                  <span>{seller.supportEmail}</span>
+                  <span className="text-neutral-500 font-medium">Website: </span>
+                  <span>{seller.website}</span>
                 </div>
               </div>
             </div>
@@ -681,7 +720,7 @@ export function InvoiceView({
                       CGST{uniformGstRate !== null ? ` (${uniformGstRate / 2}%)` : ""}
                     </span>
                     <span className="font-semibold text-neutral-900 tabular-nums">
-                      {formatCurrency(invoice.cgstAmount)}
+                      {formatCurrency(displayCgst)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-4">
@@ -689,7 +728,7 @@ export function InvoiceView({
                       SGST{uniformGstRate !== null ? ` (${uniformGstRate / 2}%)` : ""}
                     </span>
                     <span className="font-semibold text-neutral-900 tabular-nums">
-                      {formatCurrency(invoice.sgstAmount)}
+                      {formatCurrency(displaySgst)}
                     </span>
                   </div>
                 </>
@@ -699,7 +738,7 @@ export function InvoiceView({
                     IGST{uniformGstRate !== null ? ` (${uniformGstRate}%)` : ""}
                   </span>
                   <span className="font-semibold text-neutral-900 tabular-nums">
-                    {formatCurrency(invoice.igstAmount)}
+                    {formatCurrency(displayIgst)}
                   </span>
                 </div>
               )}

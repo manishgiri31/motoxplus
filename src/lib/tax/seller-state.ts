@@ -1,8 +1,17 @@
 import { prisma } from "@/lib/prisma";
-import { getGstStateNameByCode } from "./state-codes";
+import { getGstStateNameByCode, resolveGstStateInfo } from "./state-codes";
 import {
+  DEFAULT_SELLER_ADDRESS,
+  DEFAULT_SELLER_EMAIL,
+  DEFAULT_SELLER_GSTIN,
+  DEFAULT_SELLER_LEGAL_NAME,
+  DEFAULT_SELLER_PHONE,
+  DEFAULT_SELLER_REGISTRATION_TYPE,
   DEFAULT_SELLER_STATE,
-  getFallbackSellerInfo,
+  DEFAULT_SELLER_STATE_CODE,
+  DEFAULT_SELLER_WEBSITE,
+  DEFAULT_SELLER_WHATSAPP,
+  normalizeWebsiteUrl,
   type SellerInvoiceInfo,
 } from "./seller-config";
 
@@ -44,14 +53,55 @@ export async function getSellerState(): Promise<string> {
   return value;
 }
 
+function readRuntimeEnv(key: string): string | undefined {
+  // Dynamic lookup via bracket notation avoids Next.js build-time inlining of
+  // NEXT_PUBLIC_* so runtime .env values always apply on the server.
+  const env: Record<string, string | undefined> = process.env;
+  const val = env[key]?.trim();
+  return val || undefined;
+}
+
 /**
- * Server-side seller identity for invoices, combining env overrides
- * (`NEXT_PUBLIC_COMPANY_LEGAL_NAME`, `NEXT_PUBLIC_COMPANY_GSTIN`,
- * `NEXT_PUBLIC_COMPANY_ADDRESS`, `SELLER_STATE_CODE`) with the DB-configured
- * `seller.state` and Form GST REG-06 defaults.
+ * Server-side seller identity for invoices, reading the exact `.env` keys
+ * (`NEXT_PUBLIC_COMPANY_NAME`, `COMPANY_GST`, `NEXT_PUBLIC_COMPANY_GST`,
+ * `NEXT_PUBLIC_COMPANY_ADDRESS`, `NEXT_PUBLIC_COMPANY_PHONE`,
+ * `NEXT_PUBLIC_COMPANY_WHATSAPP`, `NEXT_PUBLIC_COMPANY_EMAIL`,
+ * `NEXT_PUBLIC_COMPANY_WEBSITE`) at runtime with safe MOTOXPLUS India Private
+ * Limited fallbacks (`07AAUCM5765B1Z4`, Delhi `07`).
  */
 export async function getSellerInvoiceInfo(): Promise<SellerInvoiceInfo> {
-  const envStateCode = process.env.SELLER_STATE_CODE?.trim();
+  const gstin =
+    readRuntimeEnv("COMPANY_GST") ||
+    readRuntimeEnv("NEXT_PUBLIC_COMPANY_GST") ||
+    DEFAULT_SELLER_GSTIN;
+  const legalName =
+    readRuntimeEnv("NEXT_PUBLIC_COMPANY_NAME") || DEFAULT_SELLER_LEGAL_NAME;
+  const address =
+    readRuntimeEnv("NEXT_PUBLIC_COMPANY_ADDRESS") || DEFAULT_SELLER_ADDRESS;
+  const phone =
+    readRuntimeEnv("NEXT_PUBLIC_COMPANY_PHONE") || DEFAULT_SELLER_PHONE;
+  const whatsapp =
+    readRuntimeEnv("NEXT_PUBLIC_COMPANY_WHATSAPP") || DEFAULT_SELLER_WHATSAPP;
+  const email =
+    readRuntimeEnv("NEXT_PUBLIC_COMPANY_EMAIL") || DEFAULT_SELLER_EMAIL;
+  const website = normalizeWebsiteUrl(
+    readRuntimeEnv("NEXT_PUBLIC_COMPANY_WEBSITE") || DEFAULT_SELLER_WEBSITE
+  );
+
+  const envStateCode = readRuntimeEnv("SELLER_STATE_CODE");
   const sellerState = envStateCode || (await getSellerState());
-  return getFallbackSellerInfo(sellerState);
+  const stateInfo = resolveGstStateInfo(sellerState, gstin);
+
+  return {
+    legalName,
+    gstin,
+    address,
+    stateName: stateInfo.stateName,
+    stateCode: stateInfo.stateCode || DEFAULT_SELLER_STATE_CODE,
+    registrationType: DEFAULT_SELLER_REGISTRATION_TYPE,
+    phone,
+    whatsapp,
+    email,
+    website,
+  };
 }
