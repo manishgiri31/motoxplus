@@ -12,7 +12,17 @@ import { quoteB2CShipping, type B2CCartLine, type B2CCheckoutError, type B2CShip
 export type DealerCartLine = B2CCartLine & { isSchemeItem?: boolean };
 
 export type DealerShippingResult =
-  | { ok: true; orderTotal: number; shippingCost: number; grandTotal: number; freeDelivery: boolean; source: B2CShippingQuote["source"]; pickupLocationName: string | null }
+  | {
+      ok: true;
+      orderTotal: number;
+      shippingCost: number;
+      grandTotal: number;
+      freeDelivery: boolean;
+      source: B2CShippingQuote["source"];
+      pickupLocationName: string | null;
+      originPincode: string | null;
+      weightKg: number;
+    }
   | B2CCheckoutError;
 
 /** Advance (20%) orders are collected as COD at delivery; full-payment orders are prepaid. */
@@ -41,13 +51,15 @@ export async function quoteDealerShipping(params: {
   });
   const orderTotal = roundToPaise(pricing.subtotal + pricing.gstAmount);
 
+  const paymentMode = dealerPaymentModeFor(params.paymentType);
   const quote = await quoteB2CShipping({
     channel: "B2B",
     lines: params.items,
     orderTotal,
     deliveryPincode: params.deliveryPincode,
-    paymentMode: dealerPaymentModeFor(params.paymentType),
-    // Advance orders carry the COD amount to the courier; the rate input is the order total.
+    paymentMode,
+    // Advance (20%) orders collect the 80% balance on delivery.
+    codAmount: paymentMode === "COD" ? roundToPaise(orderTotal * 0.8) : 0,
   });
   if (!quote.ok) return quote;
 
@@ -59,5 +71,7 @@ export async function quoteDealerShipping(params: {
     freeDelivery: quote.freeDelivery,
     source: quote.source,
     pickupLocationName: quote.pickupLocationName,
+    originPincode: quote.originPincode,
+    weightKg: quote.weightKg,
   };
 }

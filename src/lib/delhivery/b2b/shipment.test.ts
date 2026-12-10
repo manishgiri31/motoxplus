@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 
 describe("orderToB2bFacts", () => {
-  it("uses the order's delivery fields, a 10-digit phone, and weights with a 0.5kg fallback", () => {
+  it("uses the order's delivery fields, a 10-digit phone, and shared item weight fallback (50g)", () => {
     const f = orderToB2bFacts(ORDER as never);
     expect(f).toEqual({
       orderNumber: "MX-1",
@@ -83,7 +83,7 @@ describe("orderToB2bFacts", () => {
       },
       items: [
         { name: "Mudguard", quantity: 2, weightKg: 1.5 },
-        { name: "Cable", quantity: 1, weightKg: 0.5 },
+        { name: "Cable", quantity: 1, weightKg: 0.05 },
       ],
     });
   });

@@ -355,6 +355,12 @@ export async function POST(req: NextRequest) {
           deliveryState: deliveryState || dealer.state,
           deliveryPincode,
           items: { create: [...pricing.lines, ...schemeLines] },
+          events: {
+            create: {
+              type: "SHIPPING_QUOTED",
+              reason: `source=${shipping.source};cost=${shippingCost};weightKg=${shipping.weightKg ?? "?"};origin=${shipping.originPincode ?? "n/a"};dest=${deliveryPincode}`,
+            },
+          },
         },
       });
 
@@ -506,6 +512,12 @@ async function createB2COrder(
         deliveryState,
         deliveryPincode,
         items: { create: pricing.lines },
+        events: {
+          create: {
+            type: "SHIPPING_QUOTED",
+            reason: `source=${quote.source};cost=${shippingCost};weightKg=${quote.weightKg ?? "?"};origin=${quote.originPincode ?? "n/a"};dest=${deliveryPincode}`,
+          },
+        },
       },
     });
   } catch (err) {

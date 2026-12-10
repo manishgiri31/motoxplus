@@ -49,12 +49,20 @@ export interface FailedRow {
   error: string;
 }
 
+export interface ImportWarning {
+  rowNumber: number;
+  sku: string;
+  productName: string;
+  warning: string;
+}
+
 export interface ImportReport {
   totalRows: number;
   created: number;
   updated: number;
   failed: number;
   failedRows: FailedRow[];
+  warnings: ImportWarning[];
 }
 
 interface ValidatedRow {
@@ -63,6 +71,7 @@ interface ValidatedRow {
   productName: string;
   partNumber: string;
   imageUrls: string[];
+  missingWeight: boolean;
   data: {
     name: string;
     sku: string;
@@ -75,6 +84,11 @@ interface ValidatedRow {
     hsnCode: string;
     moq: number;
     stockStatus: ProductStockStatus;
+    weight?: number;
+    packageWeight?: number;
+    packageLength?: number;
+    packageWidth?: number;
+    packageHeight?: number;
     brand: string;
     warranty: string;
     countryOfOrigin: string;
@@ -122,6 +136,7 @@ export async function processImport(buffer: ArrayBuffer): Promise<ImportReport> 
     updated: 0,
     failed: 0,
     failedRows: [],
+    warnings: [],
   };
 
   if (rows.length === 0) return report;
@@ -171,6 +186,23 @@ export async function processImport(buffer: ArrayBuffer): Promise<ImportReport> 
     const stockStatus = parseStockStatus(str(row, "Stock Status"));
     if (!stockStatus) errors.push("Stock Status must be one of: In Stock, Few Left, Out of Stock");
 
+    const optionalPositive = (label: string, ...keys: string[]): number | undefined => {
+      const hasRaw = keys.some((k) => row[k] != null && String(row[k]).trim() !== "");
+      if (!hasRaw) return undefined;
+      const n = toNum(row, ...keys);
+      if (n === null || n <= 0) {
+        errors.push(`${label} must be > 0`);
+        return undefined;
+      }
+      return n;
+    };
+
+    const weight = optionalPositive("Weight (kg)", "Weight (kg)", "Weight", "weight");
+    const packageWeight = optionalPositive("Package Weight (kg)", "Package Weight (kg)", "Package Weight", "packageWeight");
+    const packageLength = optionalPositive("Length (cm)", "Length (cm)", "Package Length (cm)", "Package Length", "packageLength");
+    const packageWidth = optionalPositive("Width (cm)", "Width (cm)", "Package Width (cm)", "Package Width", "packageWidth");
+    const packageHeight = optionalPositive("Height (cm)", "Height (cm)", "Package Height (cm)", "Package Height", "packageHeight");
+
     if (errors.length > 0) {
       report.failed++;
       report.failedRows.push({ rowNumber: rowNum, sku, productName, error: errors.join("; ") });
@@ -187,6 +219,7 @@ export async function processImport(buffer: ArrayBuffer): Promise<ImportReport> 
       productName,
       partNumber,
       imageUrls: imgRaw ? imgRaw.split(",").map((s) => s.trim()).filter(Boolean) : [],
+      missingWeight: weight === undefined && packageWeight === undefined,
       data: {
         name: productName,
         sku,
@@ -199,6 +232,11 @@ export async function processImport(buffer: ArrayBuffer): Promise<ImportReport> 
         hsnCode,
         moq,
         stockStatus: stockStatus!,
+        ...(weight !== undefined ? { weight } : {}),
+        ...(packageWeight !== undefined ? { packageWeight } : {}),
+        ...(packageLength !== undefined ? { packageLength } : {}),
+        ...(packageWidth !== undefined ? { packageWidth } : {}),
+        ...(packageHeight !== undefined ? { packageHeight } : {}),
         brand: str(row, "Brand") || "MOTOXPLUS",
         warranty: VALID_WARRANTY.includes(warrantyRaw) ? warrantyRaw : "No Warranty",
         countryOfOrigin: str(row, "Country of Origin") || "India",
@@ -291,6 +329,15 @@ export async function processImport(buffer: ArrayBuffer): Promise<ImportReport> 
         }
         report.created++;
       }
+
+      if (row.missingWeight) {
+        report.warnings.push({
+          rowNumber: row.rowNum,
+          sku: row.sku,
+          productName: row.productName,
+          warning: "Weight and Package Weight are blank — shipping quotes will fall back to 50g/unit until updated",
+        });
+      }
     } catch (err: unknown) {
       report.failed++;
       let msg = err instanceof Error ? err.message : "Unknown error";
@@ -327,6 +374,11 @@ export function generateTemplate(): Buffer {
     "HSN Code",
     "MOQ",
     "Stock Status",
+    "Weight (kg)",
+    "Package Weight (kg)",
+    "Length (cm)",
+    "Width (cm)",
+    "Height (cm)",
     "Brand",
     "Warranty",
     "Country of Origin",
@@ -345,6 +397,11 @@ export function generateTemplate(): Buffer {
     "87149400",
     "10",
     "In Stock",
+    "0.25",
+    "0.30",
+    "15",
+    "10",
+    "5",
     "MOTOXPLUS",
     "6 Months",
     "India",

@@ -86,6 +86,17 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { images: _images, ...productData } = data;
 
+  for (const dimKey of ["weight", "packageWeight", "packageLength", "packageWidth", "packageHeight"] as const) {
+    if (dimKey in productData) {
+      const val = productData[dimKey];
+      if (val === null || val === "") {
+        productData[dimKey] = null;
+      } else if (typeof val !== "number" || !Number.isFinite(val) || val <= 0) {
+        return NextResponse.json({ error: `${dimKey} must be a positive number` }, { status: 400 });
+      }
+    }
+  }
+
   if (typeof productData.price === "number") {
     productData.price = roundToCharmPrice(productData.price);
   }
