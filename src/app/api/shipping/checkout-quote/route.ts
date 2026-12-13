@@ -43,7 +43,13 @@ export async function POST(req: NextRequest) {
   if (typeof deliveryPincode !== "string" || !/^\d{6}$/.test(deliveryPincode)) {
     return NextResponse.json({ error: "Valid delivery pincode is required" }, { status: 400 });
   }
-  if (paymentMode !== "Prepaid" && paymentMode !== "COD") {
+  const normalizedPaymentMode =
+    typeof paymentMode === "string" && paymentMode.toUpperCase() === "PREPAID"
+      ? "Prepaid"
+      : paymentMode === "COD"
+        ? "COD"
+        : null;
+  if (!normalizedPaymentMode) {
     return NextResponse.json({ error: "paymentMode must be Prepaid or COD" }, { status: 400 });
   }
 
@@ -67,7 +73,7 @@ export async function POST(req: NextRequest) {
     lines: cart.items,
     orderTotal: priced.orderTotal,
     deliveryPincode,
-    paymentMode,
+    paymentMode: normalizedPaymentMode,
   });
   if (!quote.ok) {
     return NextResponse.json(

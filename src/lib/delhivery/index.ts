@@ -1,5 +1,5 @@
 export { checkServiceability, isServiceable } from "./serviceability";
-export { calculateShippingRate, calculateOrderWeight } from "./rates";
+export { calculateShippingRate, fetchDelhiveryB2cRate, calculateOrderWeight } from "./rates";
 export { createDelhiveryShipment } from "./shipment";
 export { autoCreateShipment, isAutoShipmentEnabled } from "./auto-shipment";
 export { createShipmentForOrder, getProvider, getProviderForOrder } from "./provider";

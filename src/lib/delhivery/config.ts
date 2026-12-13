@@ -17,9 +17,24 @@ export type DelhiveryChannel = "B2C" | "B2B";
  * config would send B2B traffic to track.delhivery.com.
  */
 const B2C_ENV = {
-  token: ["DELHIVERY_TOKEN_B2C", "DELHIVERY_TOKEN"],
+  token: ["DELHIVERY_TOKEN_B2C", "DELHIVERY_B2C_TOKEN", "DELHIVERY_TOKEN"],
   pickupLocation: ["DELHIVERY_PICKUP_LOCATION_B2C", "DELHIVERY_PICKUP_LOCATION_NAME"],
 };
+
+/**
+ * Resolves the B2C Delhivery static token (DELHIVERY_TOKEN_B2C -> DELHIVERY_B2C_TOKEN -> DELHIVERY_TOKEN),
+ * throwing DelhiveryConfigError if missing or still a placeholder.
+ */
+export function getDelhiveryB2cToken(): string {
+  const token = firstEnv(B2C_ENV.token);
+  if (!token || token.value.length < 20) {
+    throw new DelhiveryConfigError(`${B2C_ENV.token[1]}: missing, empty, or under 20 characters (channel B2C)`);
+  }
+  if (looksLikePlaceholderToken(token.value)) {
+    throw new DelhiveryConfigError(`${token.name}: is still a placeholder, not a real Delhivery API token (channel B2C)`);
+  }
+  return token.value;
+}
 
 /** Narrows Order.channel to a DelhiveryChannel; anything else is a bug upstream. */
 export function toDelhiveryChannel(value: unknown): DelhiveryChannel {

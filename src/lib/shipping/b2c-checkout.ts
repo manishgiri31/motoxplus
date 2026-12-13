@@ -2,7 +2,13 @@ import { prisma } from "@/lib/prisma";
 import { roundToPaise } from "@/lib/utils";
 import { computeOrderPricing, type OrderPricing, type PricingItemInput } from "@/lib/pricing/compute";
 import { resolveUnitPrice } from "@/lib/pricing/resolve";
-import { calculateShippingRate, calculateOrderWeight } from "@/lib/delhivery/rates";
+import {
+  calculateShippingRate,
+  calculateFromSlabs,
+  calculateOrderWeight,
+  fetchDelhiveryB2cRate,
+} from "@/lib/delhivery/rates";
+import { isServiceable } from "@/lib/delhivery/serviceability";
 import { resolveCheckoutPickup, type CheckoutPickupCode } from "@/lib/delhivery/pickup-location";
 import type { RateResult } from "@/lib/delhivery/types";
 import { FREE_DELIVERY_THRESHOLD } from "./quote";
@@ -32,13 +38,31 @@ export interface B2CCartLine {
     weight?: number | null;
     packageWeight?: number | null;
   };
-  variant: { isActive: boolean; stock: number; label: string; mrp: number | null; price: number; sku?: string | null } | null;
+  variant: {
+    isActive: boolean;
+    stock: number;
+    label: string;
+    mrp: number | null;
+    price: number;
+    sku?: string | null;
+    packageLength?: number | null;
+    packageWidth?: number | null;
+    packageHeight?: number | null;
+    weight?: number | null;
+    packageWeight?: number | null;
+  } | null;
 }
 
 export type B2CCheckoutError = {
   ok: false;
-  status: 409 | 503;
-  code?: CheckoutPickupCode | "ITEMS_UNAVAILABLE" | "ITEMS_UNPRICED" | "SHIPPING_RATE_UNAVAILABLE";
+  status: 400 | 409 | 503;
+  code?:
+    | CheckoutPickupCode
+    | "ITEMS_UNAVAILABLE"
+    | "ITEMS_UNPRICED"
+    | "SHIPPING_RATE_UNAVAILABLE"
+    | "PINCODE_NOT_SERVICEABLE"
+    | "COD_NOT_SERVICEABLE";
   error: string;
   productIds?: string[];
 };
@@ -123,16 +147,34 @@ export type B2CShippingQuote = {
   grandTotal: number;
   freeDelivery: boolean;
   /** Where shippingCost came from. "free" = at/above FREE_DELIVERY_THRESHOLD, no rate was fetched. */
-  source: "free" | Exclude<RateResult["source"], "default">;
+  source: "free" | "delhivery_live" | "fallback" | Exclude<RateResult["source"], "default">;
 };
 
+const B2C_FALLBACK_BASE_RATE = 79;
+const B2C_FALLBACK_PER_500G = 35;
+const B2C_FALLBACK_COD_FEE = 40;
+
+async function computeB2cFallbackShippingCost(weightKg: number, paymentMode: "Prepaid" | "COD"): Promise<number> {
+  try {
+    const slab = await calculateFromSlabs({ weightKg });
+    if (slab && slab.shippingCost > 0) {
+      return roundToPaise(slab.shippingCost + (paymentMode === "COD" ? B2C_FALLBACK_COD_FEE : 0));
+    }
+  } catch (err) {
+    console.warn("[B2C shipping] DB slab fallback failed, using weight-slab estimate:", err instanceof Error ? err.message : err);
+  }
+  const extraHalfKgs = Math.ceil(Math.max(0, weightKg - 0.5) / 0.5);
+  const freight = B2C_FALLBACK_BASE_RATE + extraHalfKgs * B2C_FALLBACK_PER_500G;
+  return roundToPaise(freight + (paymentMode === "COD" ? B2C_FALLBACK_COD_FEE : 0));
+}
+
 /**
- * Shipping for a B2C order: the real Delhivery rate from the pickup warehouse's own pin (fallback
- * DELHIVERY_ORIGIN_PINCODE) to the customer's pin, free at/above FREE_DELIVERY_THRESHOLD on the order total
- * (incl. GST). Free delivery is MotoXPlus's cost, so no rate is fetched then.
+ * Shipping for a B2C order: checks pincode serviceability and fetches the live Delhivery B2C parcel rate
+ * from the pickup warehouse's pin (fallback DELHIVERY_ORIGIN_PINCODE) to the customer's pin, free at/above
+ * FREE_DELIVERY_THRESHOLD on the order total (incl. GST). Falls back safely to weight-slab/fixed estimate if
+ * Delhivery is unconfigured or returns a network/5xx error.
  *
- * calculateShippingRate's last resort is a flat ₹100 "default" when Delhivery and the DB slabs both fail.
- * That number is a guess, not a rate — it is returned here as an error so it is never shown or charged.
+ * B2B dealer orders (`channel === "B2B"`) keep their existing rate-engine behavior untouched.
  */
 export async function quoteB2CShipping(params: {
   lines: Array<B2CCartLine>;
@@ -159,36 +201,101 @@ export async function quoteB2CShipping(params: {
     return { ok: true, ...base, originPincode: null, shippingCost: 0, grandTotal: orderTotal, freeDelivery: true, source: "free" };
   }
 
-  const originPincode = await resolveOriginPincode(pickup.pickupLocationName);
-  if (!originPincode) {
-    return { ok: false, status: 503, code: "SHIPPING_RATE_UNAVAILABLE", error: "Pickup pincode is not configured" };
-  }
+  // Keep B2B dealer shipping behavior completely untouched.
+  if (channel === "B2B") {
+    const originPincode = await resolveOriginPincode(pickup.pickupLocationName);
+    if (!originPincode) {
+      return { ok: false, status: 503, code: "SHIPPING_RATE_UNAVAILABLE", error: "Pickup pincode is not configured" };
+    }
 
-  const rate = await calculateShippingRate({
-    originPincode,
-    destinationPincode: deliveryPincode,
-    weightKg,
-    paymentMode,
-    // The rate's COD input is the balance collected on delivery; the shipping share is added after.
-    codAmount: paymentMode === "COD" ? (codAmount ?? orderTotal) : 0,
-  });
-  if (rate.source === "default") {
+    const rate = await calculateShippingRate({
+      originPincode,
+      destinationPincode: deliveryPincode,
+      weightKg,
+      paymentMode,
+      codAmount: paymentMode === "COD" ? (codAmount ?? orderTotal) : 0,
+    });
+    if (rate.source === "default") {
+      return {
+        ok: false,
+        status: 503,
+        code: "SHIPPING_RATE_UNAVAILABLE",
+        error: "Delivery charge could not be calculated right now. Please try again in a few minutes.",
+      };
+    }
+
+    const shippingCost = roundToPaise(rate.shippingCost);
     return {
-      ok: false,
-      status: 503,
-      code: "SHIPPING_RATE_UNAVAILABLE",
-      error: "Delivery charge could not be calculated right now. Please try again in a few minutes.",
+      ok: true,
+      ...base,
+      originPincode,
+      shippingCost,
+      grandTotal: roundToPaise(orderTotal + shippingCost),
+      freeDelivery: false,
+      source: rate.source,
     };
   }
 
-  const shippingCost = roundToPaise(rate.shippingCost);
+  // B2C: Check pincode serviceability first; if Delhivery is unconfigured or errors/times out, proceed to fallback.
+  try {
+    const capability = await isServiceable(deliveryPincode);
+    if (!capability || !capability.serviceable) {
+      return {
+        ok: false,
+        status: 409,
+        code: "PINCODE_NOT_SERVICEABLE",
+        error: "Delivery is not available to this pincode.",
+      };
+    }
+    if (paymentMode === "COD" && !capability.cod) {
+      return {
+        ok: false,
+        status: 409,
+        code: "COD_NOT_SERVICEABLE",
+        error: "Cash on Delivery is not available for this pincode.",
+      };
+    }
+  } catch (err) {
+    console.warn("[B2C shipping] Serviceability check failed, continuing to rate quote:", err instanceof Error ? err.message : err);
+  }
+
+  const originPincode = await resolveOriginPincode(pickup.pickupLocationName);
+  if (originPincode) {
+    try {
+      const liveRate = await fetchDelhiveryB2cRate({
+        originPincode,
+        destinationPincode: deliveryPincode,
+        weightKg,
+        paymentMode,
+        codAmount: paymentMode === "COD" ? (codAmount ?? orderTotal) : 0,
+      });
+      if (liveRate && liveRate.shippingCost > 0) {
+        const shippingCost = roundToPaise(liveRate.shippingCost);
+        return {
+          ok: true,
+          ...base,
+          originPincode,
+          shippingCost,
+          grandTotal: roundToPaise(orderTotal + shippingCost),
+          freeDelivery: false,
+          source: "delhivery_live",
+        };
+      }
+    } catch (err) {
+      console.warn("[B2C shipping] Live Delhivery rate failed, falling back:", err instanceof Error ? err.message : err);
+    }
+  } else {
+    console.warn("[B2C shipping] Origin pincode not configured, falling back to weight-slab estimate");
+  }
+
+  const fallbackCost = await computeB2cFallbackShippingCost(weightKg, paymentMode);
   return {
     ok: true,
     ...base,
     originPincode,
-    shippingCost,
-    grandTotal: roundToPaise(orderTotal + shippingCost),
+    shippingCost: fallbackCost,
+    grandTotal: roundToPaise(orderTotal + fallbackCost),
     freeDelivery: false,
-    source: rate.source,
+    source: "fallback",
   };
 }

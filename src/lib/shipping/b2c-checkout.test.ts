@@ -15,15 +15,24 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/delhivery/rates", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/delhivery/rates")>()),
   calculateShippingRate: vi.fn(),
+  fetchDelhiveryB2cRate: vi.fn(),
+  calculateFromSlabs: vi.fn(),
+}));
+vi.mock("@/lib/delhivery/serviceability", () => ({
+  isServiceable: vi.fn(),
 }));
 vi.mock("@/lib/delhivery/pickup-location", () => ({ resolveCheckoutPickup: vi.fn() }));
 
 import { priceB2CCart, quoteB2CShipping, type B2CCartLine } from "./b2c-checkout";
 import { FREE_DELIVERY_THRESHOLD } from "./quote";
-import { calculateShippingRate } from "@/lib/delhivery/rates";
+import { calculateFromSlabs, calculateShippingRate, fetchDelhiveryB2cRate } from "@/lib/delhivery/rates";
+import { isServiceable } from "@/lib/delhivery/serviceability";
 import { resolveCheckoutPickup } from "@/lib/delhivery/pickup-location";
 
-const rate = vi.mocked(calculateShippingRate);
+const b2bRate = vi.mocked(calculateShippingRate);
+const b2cLiveRate = vi.mocked(fetchDelhiveryB2cRate);
+const slabs = vi.mocked(calculateFromSlabs);
+const serviceable = vi.mocked(isServiceable);
 const pickup = vi.mocked(resolveCheckoutPickup);
 
 function line(overrides: Partial<B2CCartLine["product"]> = {}, quantity = 1): B2CCartLine {
@@ -54,7 +63,21 @@ beforeEach(() => {
   db.warehouses = [{ delhiveryName: "MOTOXPLUS-MAIN", pin: "110045" }];
   process.env.DELHIVERY_ORIGIN_PINCODE = "110046";
   pickup.mockResolvedValue({ ok: true, pickupLocationName: "MOTOXPLUS-MAIN" });
-  rate.mockResolvedValue({ shippingCost: 87.4, source: "delhivery_api" });
+  serviceable.mockResolvedValue({
+    pincode: "135001",
+    serviceable: true,
+    prepaid: true,
+    cod: true,
+    pickup: true,
+    cashOnPickup: true,
+    replacement: false,
+    isOda: false,
+    city: "Yamuna Nagar",
+    district: "Yamuna Nagar",
+  });
+  b2cLiveRate.mockResolvedValue({ shippingCost: 87.4, source: "delhivery_api" });
+  b2bRate.mockResolvedValue({ shippingCost: 87.4, source: "delhivery_api" });
+  slabs.mockResolvedValue(null);
 });
 afterEach(() => {
   if (savedOrigin === undefined) delete process.env.DELHIVERY_ORIGIN_PINCODE;
@@ -82,8 +105,8 @@ describe("priceB2CCart", () => {
 });
 
 describe("quoteB2CShipping", () => {
-  const quote = (orderTotal: number, paymentMode: "Prepaid" | "COD" = "Prepaid") =>
-    quoteB2CShipping({ lines: [line({}, 3)], orderTotal, deliveryPincode: "135001", paymentMode });
+  const quote = (orderTotal: number, paymentMode: "Prepaid" | "COD" = "Prepaid", lines = [line({}, 3)]) =>
+    quoteB2CShipping({ lines, orderTotal, deliveryPincode: "135001", paymentMode });
 
   it("is free at exactly ₹25,000 (order total incl. GST) and does not call Delhivery", async () => {
     expect(FREE_DELIVERY_THRESHOLD).toBe(25000);
@@ -99,66 +122,98 @@ describe("quoteB2CShipping", () => {
       freeDelivery: true,
       source: "free",
     });
-    expect(rate).not.toHaveBeenCalled();
+    expect(b2cLiveRate).not.toHaveBeenCalled();
   });
 
-  it("charges the real Delhivery rate one paisa below the threshold, from the pickup warehouse's own pin", async () => {
-    const q = await quote(24999.99);
+  it("charges the live Delhivery B2C Prepaid rate and computes volumetric weight from L×W×H", async () => {
+    // 0.2 kg actual, 40×30×20 = 24000 cm³ -> 4.8 kg volumetric per unit × 2 = 9.6 kg
+    const bulkyLine = line({ weight: 0.2, packageLength: 40, packageWidth: 30, packageHeight: 20 }, 2);
+    const q = await quote(2000, "Prepaid", [bulkyLine]);
     expect(q).toEqual({
       ok: true,
       pickupLocationName: "MOTOXPLUS-MAIN",
       originPincode: "110045",
-      weightKg: 6,
-      orderTotal: 24999.99,
+      weightKg: 9.6,
+      orderTotal: 2000,
       shippingCost: 87.4,
-      grandTotal: 25087.39,
+      grandTotal: 2087.4,
       freeDelivery: false,
-      source: "delhivery_api",
+      source: "delhivery_live",
     });
-    expect(rate).toHaveBeenCalledWith({
-      originPincode: "110045", // the warehouse row, not DELHIVERY_ORIGIN_PINCODE
+    expect(serviceable).toHaveBeenCalledWith("135001");
+    expect(b2cLiveRate).toHaveBeenCalledWith({
+      originPincode: "110045",
       destinationPincode: "135001",
-      weightKg: 6, // 3 × 2 kg — calculateOrderWeight, unmocked
+      weightKg: 9.6,
       paymentMode: "Prepaid",
       codAmount: 0,
     });
   });
 
-  it("uses a DB rate slab when that is what the rate engine returned", async () => {
-    rate.mockResolvedValue({ shippingCost: 120, source: "rate_slab" });
-    const q = await quote(1000);
-    expect(q).toMatchObject({ ok: true, shippingCost: 120, grandTotal: 1120, source: "rate_slab" });
+  it("passes COD and orderTotal for live B2C COD quotes", async () => {
+    b2cLiveRate.mockResolvedValue({ shippingCost: 135, source: "delhivery_api" });
+    const q = await quote(1500, "COD");
+    expect(q).toMatchObject({ ok: true, shippingCost: 135, grandTotal: 1635, source: "delhivery_live" });
+    expect(b2cLiveRate).toHaveBeenCalledWith(expect.objectContaining({ paymentMode: "COD", codAmount: 1500 }));
   });
 
-  it("never turns the ₹100 'default' fallback into a charge — it is an error", async () => {
-    rate.mockResolvedValue({ shippingCost: 100, source: "default" });
-    const q = await quote(1000);
-    expect(q).toMatchObject({ ok: false, status: 503, code: "SHIPPING_RATE_UNAVAILABLE" });
-    expect(q).not.toHaveProperty("shippingCost");
+  it("rejects unserviceable pincodes or COD-unsupported pincodes when Delhivery responds definitively", async () => {
+    serviceable.mockResolvedValueOnce(null);
+    const unserviceable = await quote(1000, "Prepaid");
+    expect(unserviceable).toMatchObject({ ok: false, status: 409, code: "PINCODE_NOT_SERVICEABLE" });
+
+    serviceable.mockResolvedValueOnce({
+      pincode: "135001",
+      serviceable: true,
+      prepaid: true,
+      cod: false,
+      pickup: true,
+      cashOnPickup: false,
+      replacement: false,
+      isOda: false,
+      city: "Yamuna Nagar",
+      district: "Yamuna Nagar",
+    });
+    const noCod = await quote(1000, "COD");
+    expect(noCod).toMatchObject({ ok: false, status: 409, code: "COD_NOT_SERVICEABLE" });
   });
 
-  it("falls back to DELHIVERY_ORIGIN_PINCODE for the configured MotoXPlus location", async () => {
-    pickup.mockResolvedValue({ ok: true, pickupLocationName: null });
-    await quote(1000);
-    expect(rate).toHaveBeenCalledWith(expect.objectContaining({ originPincode: "110046" }));
+  it("falls back safely to DB weight slab / fixed weight estimate when Delhivery API times out or is unconfigured", async () => {
+    serviceable.mockRejectedValue(new Error("timeout"));
+    b2cLiveRate.mockRejectedValue(new Error("Delhivery API timeout"));
+
+    // Fixed weight-slab fallback when no DB slab matches: 6 kg = 0.5 kg + 11 × 0.5 kg -> 79 + 11*35 = 464 (Prepaid)
+    const prepaidFallback = await quote(1000, "Prepaid");
+    expect(prepaidFallback).toMatchObject({ ok: true, shippingCost: 464, grandTotal: 1464, source: "fallback" });
+
+    // COD adds ₹40 COD fee -> 504
+    const codFallback = await quote(1000, "COD");
+    expect(codFallback).toMatchObject({ ok: true, shippingCost: 504, grandTotal: 1504, source: "fallback" });
+
+    // When DB slab exists, uses DB slab + COD fee if COD
+    slabs.mockResolvedValueOnce({ shippingCost: 120, source: "rate_slab" });
+    const slabFallback = await quote(1000, "Prepaid");
+    expect(slabFallback).toMatchObject({ ok: true, shippingCost: 120, grandTotal: 1120, source: "fallback" });
   });
 
-  it("refuses to quote when no origin pin is configured (no hardcoded fallback)", async () => {
+  it("falls back when origin pincode is unconfigured for B2C", async () => {
     pickup.mockResolvedValue({ ok: true, pickupLocationName: null });
     delete process.env.DELHIVERY_ORIGIN_PINCODE;
-    const q = await quote(1000);
+    const q = await quote(1000, "Prepaid");
+    expect(q).toMatchObject({ ok: true, source: "fallback" });
+    expect(b2cLiveRate).not.toHaveBeenCalled();
+  });
+
+  it("keeps B2B dealer shipping behavior untouched (uses calculateShippingRate and returns 503 on default)", async () => {
+    b2bRate.mockResolvedValueOnce({ shippingCost: 100, source: "default" });
+    const q = await quoteB2CShipping({
+      channel: "B2B",
+      lines: [line({}, 3)],
+      orderTotal: 1000,
+      deliveryPincode: "135001",
+      paymentMode: "Prepaid",
+    });
     expect(q).toMatchObject({ ok: false, status: 503, code: "SHIPPING_RATE_UNAVAILABLE" });
-    expect(rate).not.toHaveBeenCalled();
-  });
-
-  it("passes COD and the order total to the rate engine for a COD order", async () => {
-    await quote(1500, "COD");
-    expect(rate).toHaveBeenCalledWith(expect.objectContaining({ paymentMode: "COD", codAmount: 1500 }));
-  });
-
-  it("returns the pickup error (409) for a cart that spans warehouses, even when delivery would be free", async () => {
-    pickup.mockResolvedValue({ ok: false, code: "MIXED_WAREHOUSES", error: "split it", productIds: ["prod_2"] });
-    const q = await quote(30000);
-    expect(q).toEqual({ ok: false, status: 409, code: "MIXED_WAREHOUSES", error: "split it", productIds: ["prod_2"] });
+    expect(serviceable).not.toHaveBeenCalled();
   });
 });

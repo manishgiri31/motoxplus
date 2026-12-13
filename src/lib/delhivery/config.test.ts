@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 const KEYS = [
   "DELHIVERY_TOKEN",
   "DELHIVERY_TOKEN_B2C",
+  "DELHIVERY_B2C_TOKEN",
   "DELHIVERY_PICKUP_LOCATION_NAME",
   "DELHIVERY_PICKUP_LOCATION_B2C",
 ];
@@ -38,6 +39,22 @@ describe("getDelhiveryConfig — B2C (track.delhivery.com)", () => {
     });
     const { getDelhiveryConfig } = await import("./config");
     expect(getDelhiveryConfig("B2C")).toMatchObject({ token: "c".repeat(24), pickup: { locationName: "LOC C" } });
+  });
+
+  it("supports DELHIVERY_B2C_TOKEN and falls back to DELHIVERY_TOKEN", async () => {
+    Object.assign(process.env, {
+      DELHIVERY_B2C_TOKEN: "b".repeat(24),
+      DELHIVERY_TOKEN: "l".repeat(24),
+      DELHIVERY_PICKUP_LOCATION_NAME: "LEGACY",
+    });
+    const { getDelhiveryConfig, getDelhiveryB2cToken } = await import("./config");
+    expect(getDelhiveryConfig("B2C")).toMatchObject({ token: "b".repeat(24) });
+    expect(getDelhiveryB2cToken()).toBe("b".repeat(24));
+
+    vi.resetModules();
+    delete process.env.DELHIVERY_B2C_TOKEN;
+    const mod2 = await import("./config");
+    expect(mod2.getDelhiveryB2cToken()).toBe("l".repeat(24));
   });
 
   it("falls back to the legacy single-client vars; no-arg means B2C", async () => {

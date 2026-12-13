@@ -45,7 +45,11 @@ vi.mock("@/lib/delhivery/pickup-location", () => ({
 }));
 vi.mock("@/lib/delhivery/rates", async (importActual) => ({
   ...(await importActual<typeof import("@/lib/delhivery/rates")>()),
-  calculateShippingRate: vi.fn(),
+  fetchDelhiveryB2cRate: vi.fn(),
+  calculateFromSlabs: vi.fn(),
+}));
+vi.mock("@/lib/delhivery/serviceability", () => ({
+  isServiceable: vi.fn(),
 }));
 vi.mock("@/lib/tax/seller-state", () => ({ getSellerState: vi.fn().mockResolvedValue("Delhi") }));
 vi.mock("@/lib/orders/cod", () => ({
@@ -59,10 +63,13 @@ vi.mock("@/lib/auth", () => ({ authOptions: {} }));
 
 import { POST as quotePOST } from "./route";
 import { POST as ordersPOST } from "@/app/api/orders/route";
-import { calculateShippingRate } from "@/lib/delhivery/rates";
+import { calculateFromSlabs, fetchDelhiveryB2cRate } from "@/lib/delhivery/rates";
+import { isServiceable } from "@/lib/delhivery/serviceability";
 import { resolveOrderActor } from "@/lib/auth/verified-account";
 
-const rate = vi.mocked(calculateShippingRate);
+const rate = vi.mocked(fetchDelhiveryB2cRate);
+const slabs = vi.mocked(calculateFromSlabs);
+const serviceable = vi.mocked(isServiceable);
 
 function cartLine(mrp: number, quantity: number) {
   return {
@@ -108,11 +115,24 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.orders = [];
   db.cartItems = [cartLine(1180, 2)];
+  serviceable.mockResolvedValue({
+    pincode: "135001",
+    serviceable: true,
+    prepaid: true,
+    cod: true,
+    pickup: true,
+    cashOnPickup: true,
+    replacement: false,
+    isOda: false,
+    city: "Yamuna Nagar",
+    district: "Yamuna Nagar",
+  });
   rate.mockResolvedValue({ shippingCost: 92, source: "delhivery_api" });
+  slabs.mockResolvedValue(null);
 });
 
 describe("POST /api/shipping/checkout-quote", () => {
-  it("returns the real rate, and the order is charged exactly what was shown", async () => {
+  it("returns the live Delhivery B2C rate, and the order is charged exactly what was shown", async () => {
     const res = await quote({ deliveryPincode: "135001", paymentMode: "Prepaid" });
     expect(res.status).toBe(200);
     const shown = await res.json();
@@ -121,7 +141,7 @@ describe("POST /api/shipping/checkout-quote", () => {
       shippingCost: 92,
       grandTotal: 2452,
       freeDelivery: false,
-      source: "delhivery_api",
+      source: "delhivery_live",
     });
     expect(rate).toHaveBeenCalledWith(expect.objectContaining({ originPincode: "110045", destinationPincode: "135001" }));
 
@@ -134,6 +154,7 @@ describe("POST /api/shipping/checkout-quote", () => {
     rate.mockImplementation(async (input) => ({ shippingCost: input.paymentMode === "COD" ? 140 : 92, source: "delhivery_api" }));
     const shown = await (await quote({ deliveryPincode: "135001", paymentMode: "COD" })).json();
     expect(shown.shippingCost).toBe(140);
+    expect(shown.source).toBe("delhivery_live");
 
     const placed = await placeOrder("COD");
     expect(placed.json.order).toMatchObject({ shippingCost: 140, grandTotal: shown.grandTotal });
@@ -149,16 +170,17 @@ describe("POST /api/shipping/checkout-quote", () => {
     expect(placed.json.order).toMatchObject({ shippingCost: 0, grandTotal: 25000 });
   });
 
-  it("returns 503 (not ₹100) when only the default rate is available — and the order is refused the same way", async () => {
-    rate.mockResolvedValue({ shippingCost: 100, source: "default" });
-    const res = await quote({ deliveryPincode: "135001" });
-    expect(res.status).toBe(503);
-    expect(await res.json()).toMatchObject({ code: "SHIPPING_RATE_UNAVAILABLE" });
+  it("falls back cleanly (and order matches quote) when Delhivery API times out or errors", async () => {
+    serviceable.mockRejectedValue(new Error("ETIMEDOUT"));
+    rate.mockRejectedValue(new Error("ETIMEDOUT"));
+    const res = await quote({ deliveryPincode: "135001", paymentMode: "PREPAID" });
+    expect(res.status).toBe(200);
+    const shown = await res.json();
+    expect(shown).toMatchObject({ source: "fallback", freeDelivery: false });
 
     const placed = await placeOrder("FULL_100");
-    expect(placed.status).toBe(503);
-    expect(placed.json.code).toBe("SHIPPING_RATE_UNAVAILABLE");
-    expect(db.orders).toHaveLength(0);
+    expect(placed.status).toBe(200);
+    expect(placed.json.order).toMatchObject({ shippingCost: shown.shippingCost, grandTotal: shown.grandTotal });
   });
 
   it("validates the pincode and payment mode", async () => {

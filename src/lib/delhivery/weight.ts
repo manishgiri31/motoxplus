@@ -30,15 +30,30 @@ export function itemChargeableWeightKg(product: ShippingDimensionsInput): number
   return actual;
 }
 
+export function resolveItemDimensions(item: {
+  product: ShippingDimensionsInput;
+  variant?: ShippingDimensionsInput | null;
+}): ShippingDimensionsInput {
+  if (!item.variant) return item.product;
+  return {
+    packageWeight: item.variant.packageWeight ?? item.product.packageWeight,
+    weight: item.variant.weight ?? item.product.weight,
+    packageLength: item.variant.packageLength ?? item.product.packageLength,
+    packageWidth: item.variant.packageWidth ?? item.product.packageWidth,
+    packageHeight: item.variant.packageHeight ?? item.product.packageHeight,
+  };
+}
+
 export function calculateOrderWeight(
   items: Array<{
     quantity: number;
     product: ShippingDimensionsInput;
+    variant?: ShippingDimensionsInput | null;
   }>
 ): number {
   let total = 0;
   for (const item of items) {
-    total += itemChargeableWeightKg(item.product) * item.quantity;
+    total += itemChargeableWeightKg(resolveItemDimensions(item)) * item.quantity;
   }
   return Math.max(MIN_ORDER_WEIGHT_KG, total);
 }

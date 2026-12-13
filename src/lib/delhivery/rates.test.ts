@@ -16,7 +16,12 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-import { calculateShippingRate, isRateSlabFallbackAllowed } from "./rates";
+import {
+  calculateShippingRate,
+  clearDelhiveryRateCache,
+  fetchDelhiveryB2cRate,
+  isRateSlabFallbackAllowed,
+} from "./rates";
 
 const BASE_INPUT = {
   originPincode: "110045",
@@ -29,6 +34,7 @@ const savedEnv = { ...process.env };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearDelhiveryRateCache();
   delete process.env.ALLOW_RATE_SLAB_FALLBACK;
   (process.env as Record<string, string | undefined>).NODE_ENV = "test";
   slabFindManyMock.mockResolvedValue([
@@ -96,5 +102,68 @@ describe("calculateShippingRate", () => {
       breakdown: { freight: 44, codCharges: 400, fuelSurcharge: 0 },
     });
     expect(delhiveryFetchMock).toHaveBeenCalledWith(expect.stringContaining("pt=COD&cod=20000"));
+  });
+});
+
+describe("fetchDelhiveryB2cRate", () => {
+  it("queries kinko charges with Prepaid pt=Pre-paid, minimum 500g, and caches identical quotes", async () => {
+    delhiveryFetchMock.mockResolvedValueOnce([{ total_amount: 84.4, charge_DL: 71.5, charge_COD: 0, charge_FSC: 0 }]);
+
+    const first = await fetchDelhiveryB2cRate({
+      originPincode: "110045",
+      destinationPincode: "560001",
+      actualWeightGrams: 200,
+      volumetricWeightGrams: 350,
+      paymentMode: "Prepaid",
+    });
+    expect(first).toEqual({
+      shippingCost: 84,
+      source: "delhivery_api",
+      breakdown: { freight: 71.5, codCharges: 0, fuelSurcharge: 0 },
+    });
+    const calledPath = delhiveryFetchMock.mock.calls[0][0] as string;
+    expect(calledPath).toContain("/api/kinko/v1/invoice/charges/.json?");
+    expect(calledPath).toContain("md=S");
+    expect(calledPath).toContain("ss=Delivered");
+    expect(calledPath).toContain("o_pin=110045");
+    expect(calledPath).toContain("d_pin=560001");
+    expect(calledPath).toContain("cgm=500");
+    expect(calledPath).toContain("pt=Pre-paid");
+
+    // Second identical call should hit in-memory cache without calling delhiveryFetch again.
+    const second = await fetchDelhiveryB2cRate({
+      originPincode: "110045",
+      destinationPincode: "560001",
+      actualWeightGrams: 200,
+      volumetricWeightGrams: 350,
+      paymentMode: "Prepaid",
+    });
+    expect(second).toEqual(first);
+    expect(delhiveryFetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses volumetric weight when larger than actual weight and sums components if total_amount is absent", async () => {
+    delhiveryFetchMock.mockResolvedValueOnce([
+      {
+        charge_DL: 110,
+        charge_COD: 40,
+        charge_FSC: 12,
+        tax_data: { CGST: 14.58, SGST: 14.58, IGST: 0 },
+      },
+    ]);
+
+    const res = await fetchDelhiveryB2cRate({
+      originPincode: "110045",
+      destinationPincode: "411001",
+      actualWeightGrams: 400,
+      volumetricWeightGrams: 2400,
+      paymentMode: "COD",
+      codAmount: 1800,
+    });
+
+    expect(res?.shippingCost).toBe(191);
+    const calledPath = delhiveryFetchMock.mock.calls[0][0] as string;
+    expect(calledPath).toContain("cgm=2400");
+    expect(calledPath).toContain("pt=COD");
   });
 });
