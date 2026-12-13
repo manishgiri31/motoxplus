@@ -9,7 +9,7 @@ import { buildSearchWhere } from "@/lib/product-search";
 import { getCompatibleProductIds, type CompatibilityFilter } from "@/lib/vehicle/compatibility";
 import { uniqueProductSlug } from "@/lib/slug";
 import { Prisma } from "@prisma/client";
-import { canSeeWholesalePriceForRole } from "@/lib/pricing/public-visibility";
+import { canReadProductCatalogForRole } from "@/lib/pricing/public-visibility";
 import { getCallerRole } from "@/lib/auth/caller-role";
 import { roundToCharmPrice } from "@/lib/pricing/charm-price";
 
@@ -66,19 +66,10 @@ export async function GET(req: NextRequest) {
   const page = parsePageParam(searchParams.get("page"));
   const pageSize = parsePageSizeParam(searchParams.get("pageSize"), 12);
   const adminAllParam = searchParams.get("adminAll") === "1";
-  // Role comes from the NextAuth session OR a mobile Bearer token — the
-  // dealer app reads the catalog through this route.
+  // Role comes from the NextAuth session OR a mobile Bearer token — both
+  // the dealer (B2B) and customer (B2C) mobile apps read the catalog here.
   const role = await getCallerRole(req);
-  // This route is only ever called by authenticated admin tooling (bulk
-  // edit, vehicle-diagram product assignment, consolidation) — the public
-  // storefront pages fetch products via direct Prisma calls in their own
-  // Server Components, not through this API. Requiring auth here isn't
-  // about hiding price (the storefront shows it to everyone, deliberately —
-  // dealer pricing is the pitch) — it's so a script can't hit this route
-  // anonymously and scrape the full structured catalog in bulk, which is a
-  // materially easier target than scraping rendered HTML pages one at a
-  // time. See lib/pricing/public-visibility.ts.
-  if (!canSeeWholesalePriceForRole(role)) {
+  if (!canReadProductCatalogForRole(role)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   // Only admins may bypass the isActive filter
@@ -123,6 +114,10 @@ export async function GET(req: NextRequest) {
       include: {
         category: true,
         productImages: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }] },
+        variants: {
+          ...(adminAll ? {} : { where: { isActive: true } }),
+          orderBy: { sortOrder: "asc" },
+        },
       },
       skip: (page - 1) * pageSize,
       take: pageSize,

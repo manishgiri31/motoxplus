@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { deleteFromR2 } from "@/lib/r2";
 import { slugify, uniqueProductSlug } from "@/lib/slug";
-import { canSeeWholesalePriceForRole } from "@/lib/pricing/public-visibility";
+import { canReadProductCatalogForRole } from "@/lib/pricing/public-visibility";
 import { getCallerRole } from "@/lib/auth/caller-role";
 import { roundToCharmPrice } from "@/lib/pricing/charm-price";
 
@@ -22,19 +22,28 @@ const INCLUDE_IMAGES = {
 // id and pull the full catalog (including wholesale price) with no barrier
 // whatsoever. See lib/pricing/public-visibility.ts.
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  // NextAuth session OR mobile Bearer token (the dealer app opens product pages through here).
+  // NextAuth session OR mobile Bearer token (dealer B2B & customer B2C apps open product pages through here).
   const role = await getCallerRole(req);
-  if (!canSeeWholesalePriceForRole(role)) {
+  if (!canReadProductCatalogForRole(role)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const isAdmin = !!role && ["ADMIN", "SUPER_ADMIN", "STAFF"].includes(role);
   const params = await props.params;
   const product = await prisma.product.findUnique({
     where: { id: params.id },
-    include: INCLUDE_IMAGES,
+    include: {
+      ...INCLUDE_IMAGES,
+      variants: {
+        ...(isAdmin ? {} : { where: { isActive: true } }),
+        orderBy: { sortOrder: "asc" },
+      },
+    },
   });
 
-  if (!product) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (!product || (!isAdmin && !product.isActive)) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
   return NextResponse.json(product);
 }
 

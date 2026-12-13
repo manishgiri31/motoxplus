@@ -25,12 +25,17 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
 
   if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
 
-  // Dealer access control — non-dealer roles need admin/order-section staff
-  // access, otherwise any authenticated non-dealer role (e.g. VENDOR) could
-  // fetch any order's waybill/tracking/dealer info by id (IDOR).
+  // Dealer / Customer access control — non-buyer roles need admin/order-section
+  // staff access, otherwise any authenticated non-buyer role (e.g. VENDOR)
+  // could fetch any order's waybill/tracking/buyer info by id (IDOR).
   if (authUser.role === "DEALER") {
     const dealer = await prisma.dealer.findUnique({ where: { userId } });
-    if (order.dealerId !== dealer?.id) {
+    if (!dealer || order.dealerId !== dealer.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+  } else if (authUser.role === "CUSTOMER") {
+    const customer = await prisma.customer.findUnique({ where: { userId } });
+    if (!customer || order.customerId !== customer.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   } else if (!requireSectionAccess(authUser.role, authUser.department, "orders")) {

@@ -23,16 +23,23 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
   if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
 
   const isDealerActor = authUser.role === "DEALER";
+  const isCustomerActor = authUser.role === "CUSTOMER";
+  const isBuyerActor = isDealerActor || isCustomerActor;
 
   if (isDealerActor) {
     const dealer = await prisma.dealer.findUnique({ where: { userId } });
     if (!dealer) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     const owns = await prisma.order.count({ where: { id: order.id, dealerId: dealer.id } });
     if (!owns) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  } else if (isCustomerActor) {
+    const customer = await prisma.customer.findUnique({ where: { userId } });
+    if (!customer) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const owns = await prisma.order.count({ where: { id: order.id, customerId: customer.id } });
+    if (!owns) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   } else if (!["ADMIN", "SUPER_ADMIN", "ACCOUNTS"].includes(authUser.role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const quote = await buildCancellationQuote(order, isDealerActor);
+  const quote = await buildCancellationQuote(order, isBuyerActor);
   return NextResponse.json(quote);
 }

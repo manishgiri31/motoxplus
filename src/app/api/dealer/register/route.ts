@@ -30,37 +30,65 @@ const registerSchema = z.object({
 });
 
 /**
- * One login, several profiles (lib/auth/workspaces.ts): a signed-in vendor adds a dealer profile to the SAME account.
- * Only the business fields are taken; name, mobile, email, password and verification are the account's own.
+ * One login, several profiles (lib/auth/workspaces.ts): a signed-in vendor or customer adds a dealer profile to
+ * the SAME account. Only the business fields are taken; email, password and verification are the account's own.
+ * Customer (B2C) applications start as PENDING for admin review; vendor additions start ACTIVE.
  * The active workspace is switched afterwards by /api/auth/switch-workspace.
  */
-const attachSchema = registerSchema.pick({
-  companyName: true,
-  state: true,
-  city: true,
-  gstNumber: true,
-  panNumber: true,
-  companyAddress: true,
-  shopAddress: true,
-  pincode: true,
-});
+const attachSchema = registerSchema
+  .pick({
+    companyName: true,
+    state: true,
+    city: true,
+    gstNumber: true,
+    panNumber: true,
+    aadhaarNumber: true,
+    companyAddress: true,
+    shopAddress: true,
+    pincode: true,
+  })
+  .extend({
+    ownerName: z.string().trim().min(2).optional().or(z.literal("")),
+    phone: z.string().trim().min(10).optional().or(z.literal("")),
+    address: z.string().optional().or(z.literal("")),
+  });
 
 async function attachDealerProfile(req: NextRequest, body: unknown) {
   const userId = await getCurrentUserId(req);
   if (!userId) return NextResponse.json({ error: "Sign in first" }, { status: 401 });
   const user = await prisma.user.findUnique({ where: { id: userId }, include: { dealer: true } });
   if (!user || !user.isActive) return NextResponse.json({ error: "Sign in first" }, { status: 401 });
-  if (user.dealer) return NextResponse.json({ success: true, userId: user.id, dealerId: user.dealer.id, existing: true });
-  if (user.role !== "VENDOR") {
-    return NextResponse.json({ error: "Only a vendor account can add a dealer profile this way" }, { status: 403 });
+  if (user.dealer) {
+    return NextResponse.json({
+      success: true,
+      userId: user.id,
+      dealerId: user.dealer.id,
+      status: user.dealer.status,
+      existing: true,
+    });
+  }
+  if (user.role !== "VENDOR" && user.role !== "CUSTOMER") {
+    return NextResponse.json({ error: "Only a vendor or customer account can add a dealer profile this way" }, { status: 403 });
   }
 
   const data = attachSchema.parse(body);
+  let phone = user.mobileNumber || "";
+  if (data.phone) {
+    const normalizedMobile = normalizeIndianMobile(data.phone);
+    if (!normalizedMobile) {
+      return NextResponse.json({ error: "Invalid Indian mobile number" }, { status: 400 });
+    }
+    phone = normalizedMobile;
+  }
+
   const gst = await checkDealerGstin(data.gstNumber);
   if (!gst.ok) return NextResponse.json({ error: gst.error }, { status: gst.status });
   if (gst.gstin && (await prisma.dealer.findUnique({ where: { gstNumber: gst.gstin } }))) {
     return NextResponse.json({ error: "GST number already registered" }, { status: 400 });
   }
+
+  const streetAddress = data.shopAddress || data.companyAddress || data.address || null;
+  const status = user.role === "CUSTOMER" ? "PENDING" : "ACTIVE";
 
   const dealer = await prisma.dealer.create({
     data: {
@@ -68,18 +96,29 @@ async function attachDealerProfile(req: NextRequest, body: unknown) {
       companyName: data.companyName,
       ...gst.dealerFields,
       panNumber: data.panNumber || null,
-      ownerName: user.name || data.companyName,
-      phone: user.mobileNumber || "",
+      aadhaarNumber: data.aadhaarNumber ? encrypt(data.aadhaarNumber) : null,
+      ownerName: data.ownerName || user.name || data.companyName,
+      phone,
       state: data.state,
       city: data.city,
-      address: data.shopAddress || data.companyAddress || null,
+      address: streetAddress,
       companyAddress: data.companyAddress || null,
-      shopAddress: data.shopAddress || null,
+      shopAddress: data.shopAddress || data.address || null,
       pincode: data.pincode || null,
-      status: "ACTIVE",
+      status,
     },
   });
-  return NextResponse.json({ success: true, userId: user.id, dealerId: dealer.id });
+  return NextResponse.json({
+    success: true,
+    userId: user.id,
+    dealerId: dealer.id,
+    status: dealer.status,
+    email: user.email,
+    message:
+      status === "PENDING"
+        ? "Dealer application submitted for review."
+        : "Dealer profile added to your account.",
+  });
 }
 
 export async function POST(req: NextRequest) {

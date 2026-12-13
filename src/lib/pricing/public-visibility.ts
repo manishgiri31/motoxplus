@@ -20,3 +20,8 @@ export function canSeeWholesalePrice(session: Session | null): boolean {
 export function canSeeWholesalePriceForRole(role: string | null | undefined): boolean {
   return !!role && ["DEALER", "ADMIN", "SUPER_ADMIN", "STAFF"].includes(role);
 }
+
+/** Authenticated roles allowed to browse active catalog items and variants via /api/products and /api/products/[id]. */
+export function canReadProductCatalogForRole(role: string | null | undefined): boolean {
+  return canSeeWholesalePriceForRole(role) || role === "CUSTOMER";
+}

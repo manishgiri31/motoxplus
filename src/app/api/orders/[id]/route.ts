@@ -27,6 +27,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
     where: { id: params.id },
     include: {
       dealer: { include: { user: true } },
+      customer: { include: { user: true } },
       items: { include: { product: { include: { category: true } } } },
       payments: true,
       invoice: true,
@@ -38,12 +39,17 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
 
   if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
 
-  // Dealer can only view own orders; any other role needs admin/order-section
-  // staff access — without this branch, a VENDOR (public self-registration)
-  // or any non-DEALER role could fetch any order by id (IDOR).
+  // Dealer / Customer can only view own orders; any other role needs
+  // admin/order-section staff access — without this branch, a VENDOR (public
+  // self-registration) or any non-buyer role could fetch any order by id (IDOR).
   if (authUser.role === "DEALER") {
     const dealer = await prisma.dealer.findUnique({ where: { userId } });
-    if (order.dealerId !== dealer?.id) {
+    if (!dealer || order.dealerId !== dealer.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+  } else if (authUser.role === "CUSTOMER") {
+    const customer = await prisma.customer.findUnique({ where: { userId } });
+    if (!customer || order.customerId !== customer.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   } else if (!requireSectionAccess(authUser.role, authUser.department, "orders")) {

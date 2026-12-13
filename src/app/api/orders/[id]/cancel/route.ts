@@ -60,7 +60,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!authUser) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const isDealerActor = authUser.role === "DEALER";
-  if (!isDealerActor && !CANCEL_ROLES.includes(authUser.role)) {
+  const isCustomerActor = authUser.role === "CUSTOMER";
+  const isBuyerActor = isDealerActor || isCustomerActor;
+  if (!isBuyerActor && !CANCEL_ROLES.includes(authUser.role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -74,7 +76,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const reason = body.reason?.slice(0, 500);
   const wantsWaive = body.waive === true && WAIVE_ROLES.includes(authUser.role);
   const tierOverride: CancellationStage | undefined =
-    !isDealerActor && (body.tierOverride === "PRE_SHIP" || body.tierOverride === "POST_SHIP")
+    !isBuyerActor && (body.tierOverride === "PRE_SHIP" || body.tierOverride === "POST_SHIP")
       ? body.tierOverride
       : undefined;
 
@@ -94,11 +96,17 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     if (!dealer || order.dealerId !== dealer.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+  } else if (isCustomerActor) {
+    const customer = await prisma.customer.findUnique({ where: { userId } });
+    if (!customer || order.customerId !== customer.id) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
   }
 
   const gateOrder: GateOrder = {
     id: order.id,
     status: order.status,
+    channel: order.channel,
     paymentType: order.paymentType,
     grandTotal: order.grandTotal,
     amountPaid: order.amountPaid,
@@ -106,9 +114,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     schemeRedemption: order.schemeRedemption ? { itemsValue: order.schemeRedemption.itemsValue } : null,
   };
 
-  // Carrier-aware dealer gate (F-02 / F-04). Replaces the Order.status-only
+  // Carrier-aware buyer gate (F-02 / F-04). Replaces the Order.status-only
   // isDealerPostShipBlocked stopgap.
-  if (isDealerActor) {
+  if (isBuyerActor) {
     const blocked = await resolveDealerGate(gateOrder);
     if (blocked) {
       return NextResponse.json({ error: blocked.reason, allowed: false, reason: blocked.reason }, { status: 422 });
@@ -131,7 +139,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   let effectiveStage: CancellationStage = eligibility.stage;
   let defaultedStage: CancellationStage = eligibility.stage;
   let carrierStatusForLog = "";
-  if (!isDealerActor && order.shipment) {
+  if (!isBuyerActor && order.shipment) {
     if (order.channel === "B2B") {
       return NextResponse.json(
         { error: B2B_CARRIER_ACTION_UNSUPPORTED_MESSAGE, code: "B2B_CARRIER_ACTION_UNSUPPORTED" },
@@ -154,7 +162,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   // Order moved stage between preview and confirm — reject with fresh numbers
   // rather than charging a fee they never saw.
   if (body.expectedStage && body.expectedStage !== effectiveStage) {
-    const preview = await buildCancellationQuote(gateOrder, isDealerActor);
+    const preview = await buildCancellationQuote(gateOrder, isBuyerActor);
     return NextResponse.json({ error: "Order status changed", preview }, { status: 409 });
   }
 
@@ -245,7 +253,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
           reasonCode,
           reason,
           cancelledByUserId: userId,
-          cancelledByRole: isDealerActor ? "DEALER" : "ADMIN",
+          // CancelActor enum only defines DEALER | ADMIN | SYSTEM; OrderEvent.actorRole records authUser.role ("CUSTOMER").
+          cancelledByRole: isBuyerActor ? "DEALER" : "ADMIN",
           refundStatus: refundAmount > 0 ? "INITIATED" : "NOT_APPLICABLE",
           waived: wantsWaive,
           waivedByUserId: wantsWaive ? userId : null,
@@ -316,7 +325,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     });
   } catch (err) {
     if (err instanceof OrderChangedError) {
-      const preview = await buildCancellationQuote(gateOrder, isDealerActor);
+      const preview = await buildCancellationQuote(gateOrder, isBuyerActor);
       return NextResponse.json({ error: "Order status changed", preview }, { status: 409 });
     }
     throw err;

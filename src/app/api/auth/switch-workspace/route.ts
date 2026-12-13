@@ -5,8 +5,9 @@ import { getAuthUser, getClientIP, getDeviceInfo } from "@/lib/auth/middleware";
 import { checkIPRateLimit } from "@/lib/auth/rate-limit";
 import { revokeSession } from "@/lib/auth/session";
 import { establishWebSession, setWebSessionCookies } from "@/lib/auth/web-session";
-import { WORKSPACE_INFO, switchError, type Workspace } from "@/lib/auth/workspaces";
+import { WORKSPACE_INFO, availableWorkspaces, switchError, type Workspace } from "@/lib/auth/workspaces";
 import { isVendorProfilePending } from "@/lib/auth/vendor-profile";
+import { channelForRole } from "@/lib/pricing/channel";
 
 /**
  * POST /api/auth/switch-workspace { workspace: "DEALER" | "CUSTOMER" | "VENDOR" }
@@ -37,6 +38,9 @@ export async function POST(req: NextRequest) {
   const problem = switchError(user, body.workspace);
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
   const target = body.workspace as Workspace;
+  if (target === "DEALER" && user.dealer?.status !== "ACTIVE") {
+    return NextResponse.json({ error: "Your dealer profile is not active yet." }, { status: 403 });
+  }
 
   const updated =
     user.role === target
@@ -62,7 +66,28 @@ export async function POST(req: NextRequest) {
     target === "VENDOR" && (updated.vendor?.status !== "APPROVED" || (await isVendorProfilePending(updated.vendor?.id)))
       ? "/vendor/onboarding"
       : WORKSPACE_INFO[target].home;
-  const res = NextResponse.json({ workspace: target, redirectTo });
+  const workspaces = availableWorkspaces(updated);
+  const activeMode = channelForRole(target);
+  const res = NextResponse.json({
+    workspace: target,
+    redirectTo,
+    accessToken: session.accessToken,
+    refreshToken: session.refreshToken,
+    activeMode,
+    workspaces,
+    user: {
+      id: updated.id,
+      name: updated.name,
+      email: updated.email,
+      role: updated.role,
+      emailVerified: !!updated.emailVerified,
+      mobileVerified: updated.mobileVerified,
+      isActive: updated.isActive,
+      dealerStatus: updated.dealer?.status ?? null,
+      vendorStatus: updated.vendor?.status ?? null,
+      workspaces,
+    },
+  });
   setWebSessionCookies(res, session);
   return res;
 }

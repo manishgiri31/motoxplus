@@ -164,6 +164,7 @@ export async function loadGateOrder(orderId: string): Promise<GateOrder | null> 
     select: {
       id: true,
       status: true,
+      channel: true,
       paymentType: true,
       grandTotal: true,
       amountPaid: true,
