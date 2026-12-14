@@ -1,14 +1,17 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Search, Lock, Package, ChevronLeft, ChevronRight, X, Clock, Zap, Heart, Eye, Scale, Check, Palette } from "lucide-react";
+import { Search, Lock, Package, ChevronLeft, ChevronRight, X, Clock, Zap, Heart, Eye, Scale, Check, Palette, LayoutGrid } from "lucide-react";
 import { productStockLabel } from "@/lib/stock-status";
 import { getExGstFromInclusive } from "@/lib/pricing/compute";
+import { STOREFRONT_SEGMENTS, type StorefrontSegmentKey } from "@/lib/catalog/storefront-segments";
+import type { FilterTaxonomyVehicle } from "@/lib/catalog/queries";
+import { SegmentIcon } from "@/components/catalog/segment-icon";
 
 const RECENT_KEY = "motox_recent_searches";
 const WISHLIST_KEY = "motox_wishlist";
@@ -76,11 +79,14 @@ interface Suggestion {
 interface Props {
   products: Product[];
   categories: Category[];
+  taxonomy?: FilterTaxonomyVehicle[];
   totalProducts: number;
   currentPage: number;
   pageSize: number;
   currentCategory?: string;
   currentSearch?: string;
+  currentSegment?: StorefrontSegmentKey;
+  currentBrand?: string;
   currentVehicle?: string;
   currentVariant?: string;
   currentSection?: string;
@@ -139,11 +145,14 @@ const MATCH_LABELS: Record<string, string> = {
 export function ProductCatalog({
   products,
   categories,
+  taxonomy = [],
   totalProducts,
   currentPage,
   pageSize,
   currentCategory,
   currentSearch,
+  currentSegment,
+  currentBrand,
   currentVehicle,
   currentVariant,
   currentSection,
@@ -158,19 +167,124 @@ export function ProductCatalog({
   // untouched (commit 7ec1eb6 — showing wholesale to guests is deliberate).
   const isCustomer = session?.user?.role === "CUSTOMER";
 
-  // Preserves the active vehicle/variant/section filter across search, category,
-  // pagination, and into the product detail page — without this, navigating away
-  // from a vehicle-filtered view (e.g. clicking a product) silently drops the filter.
+  // Preserves active segment/brand/vehicle/variant/section filters across search,
+  // category, pagination, and into product detail pages. Keys explicitly set in
+  // `extra` (including undefined) override the current value.
   const buildParams = useCallback((extra: Record<string, string | undefined>) => {
+    const state: Record<string, string | undefined> = {
+      segment: currentSegment,
+      brand: currentBrand,
+      vehicle: currentVehicle,
+      variant: currentVariant,
+      section: currentSection,
+      ...extra,
+    };
     const params = new URLSearchParams();
-    if (currentVehicle) params.set("vehicle", currentVehicle);
-    if (currentVariant) params.set("variant", currentVariant);
-    if (currentSection) params.set("section", currentSection);
-    for (const [key, value] of Object.entries(extra)) {
+    for (const [key, value] of Object.entries(state)) {
       if (value) params.set(key, value);
     }
     return params;
-  }, [currentVehicle, currentVariant, currentSection]);
+  }, [currentSegment, currentBrand, currentVehicle, currentVariant, currentSection]);
+
+  const brandsInSegment = useMemo(() => {
+    const scoped = currentSegment ? taxonomy.filter((v) => v.segment === currentSegment) : taxonomy;
+    const map = new Map<string, string>();
+    for (const v of scoped) {
+      if (!map.has(v.brandSlug)) map.set(v.brandSlug, v.brandName);
+    }
+    return Array.from(map.entries())
+      .map(([slug, name]) => ({ slug, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [taxonomy, currentSegment]);
+
+  const modelsInScope = useMemo(() => {
+    return taxonomy.filter((v) => {
+      if (currentSegment && v.segment !== currentSegment) return false;
+      if (currentBrand && v.brandSlug !== currentBrand) return false;
+      return true;
+    });
+  }, [taxonomy, currentSegment, currentBrand]);
+
+  const handleSegmentChange = (nextSegment: StorefrontSegmentKey | undefined) => {
+    const scoped = nextSegment ? taxonomy.filter((v) => v.segment === nextSegment) : taxonomy;
+    const nextBrand =
+      currentBrand && scoped.some((v) => v.brandSlug === currentBrand) ? currentBrand : undefined;
+    const nextVehicle =
+      currentVehicle &&
+      scoped.some((v) => v.slug === currentVehicle && (!nextBrand || v.brandSlug === nextBrand))
+        ? currentVehicle
+        : undefined;
+    const vehicleChanged = nextVehicle !== currentVehicle;
+
+    const params = buildParams({
+      segment: nextSegment,
+      brand: nextBrand,
+      vehicle: nextVehicle,
+      variant: vehicleChanged ? undefined : currentVariant,
+      section: vehicleChanged ? undefined : currentSection,
+      category: currentCategory,
+      search: currentSearch,
+    });
+    const qs = params.toString();
+    router.push(qs ? `/products?${qs}` : "/products");
+  };
+
+  const handleBrandChange = (nextBrand: string | undefined) => {
+    const nextVehicle =
+      currentVehicle &&
+      taxonomy.some(
+        (v) =>
+          v.slug === currentVehicle &&
+          (!currentSegment || v.segment === currentSegment) &&
+          (!nextBrand || v.brandSlug === nextBrand)
+      )
+        ? currentVehicle
+        : undefined;
+    const vehicleChanged = nextVehicle !== currentVehicle;
+
+    const params = buildParams({
+      brand: nextBrand,
+      vehicle: nextVehicle,
+      variant: vehicleChanged ? undefined : currentVariant,
+      section: vehicleChanged ? undefined : currentSection,
+      category: currentCategory,
+      search: currentSearch,
+    });
+    const qs = params.toString();
+    router.push(qs ? `/products?${qs}` : "/products");
+  };
+
+  const handleVehicleChange = (nextVehicle: string | undefined) => {
+    const picked = nextVehicle ? taxonomy.find((v) => v.slug === nextVehicle) : undefined;
+    const nextBrand = picked ? picked.brandSlug : currentBrand;
+    const nextSegment = currentSegment ?? picked?.segment;
+
+    const params = buildParams({
+      segment: nextSegment,
+      brand: nextBrand,
+      vehicle: nextVehicle,
+      variant: undefined,
+      section: undefined,
+      category: currentCategory,
+      search: currentSearch,
+    });
+    const qs = params.toString();
+    router.push(qs ? `/products?${qs}` : "/products");
+  };
+
+  const handleClearVehicleFilters = () => {
+    const params = buildParams({
+      segment: undefined,
+      brand: undefined,
+      vehicle: undefined,
+      variant: undefined,
+      section: undefined,
+      category: currentCategory,
+      search: currentSearch,
+    });
+    const qs = params.toString();
+    router.push(qs ? `/products?${qs}` : "/products");
+  };
 
   const detailHref = useCallback((id: string) => {
     const qs = buildParams({}).toString();
@@ -387,6 +501,115 @@ export function ProductCatalog({
 
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-8 py-5 md:py-10">
+      {/* 4-Segment Selector Bar + Cascading Company & Vehicle Model Filters */}
+      <div className="mb-5 md:mb-7 rounded-sm border border-[var(--line)] bg-white p-3.5 md:p-4">
+        <div
+          role="tablist"
+          aria-label="Filter catalog by vehicle segment"
+          className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-b border-[var(--line)]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!currentSegment}
+            onClick={() => handleSegmentChange(undefined)}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-3 py-1.5 text-xs font-bold transition-colors ${
+              !currentSegment
+                ? "border-mx-black bg-mx-black text-white"
+                : "border-[var(--line)] bg-white text-mx-black hover:border-[var(--red)] hover:text-[var(--red)]"
+            }`}
+          >
+            <LayoutGrid size={14} aria-hidden className={!currentSegment ? "text-[var(--red)]" : "text-[var(--muted)]"} />
+            <span>All</span>
+          </button>
+          {STOREFRONT_SEGMENTS.map((seg) => {
+            const active = currentSegment === seg.key;
+            return (
+              <button
+                key={seg.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleSegmentChange(seg.key)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-3 py-1.5 text-xs font-bold transition-colors ${
+                  active
+                    ? "border-mx-black bg-mx-black text-white"
+                    : "border-[var(--line)] bg-white text-mx-black hover:border-[var(--red)] hover:text-[var(--red)]"
+                }`}
+              >
+                <SegmentIcon
+                  segment={seg.key}
+                  size={14}
+                  className={active ? "text-[var(--red)]" : "text-[var(--muted)]"}
+                />
+                <span>{seg.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:flex lg:items-center lg:gap-3">
+          <div className="flex-1">
+            <label htmlFor="catalog-brand-filter" className="sr-only">
+              Company (Brand)
+            </label>
+            <select
+              id="catalog-brand-filter"
+              value={currentBrand ?? ""}
+              onChange={(e) => handleBrandChange(e.target.value || undefined)}
+              disabled={brandsInSegment.length === 0}
+              className="h-10 w-full rounded-sm border border-[var(--line)] bg-[#FAFAFB] px-3 text-xs font-semibold text-mx-black focus:border-[var(--red)] focus:outline-none disabled:opacity-50"
+            >
+              <option value="">
+                {brandsInSegment.length === 0
+                  ? "No companies in this segment yet"
+                  : currentSegment
+                    ? `All companies in ${STOREFRONT_SEGMENTS.find((s) => s.key === currentSegment)?.label}`
+                    : "All vehicle companies"}
+              </option>
+              {brandsInSegment.map((b) => (
+                <option key={b.slug} value={b.slug}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex-1">
+            <label htmlFor="catalog-vehicle-filter" className="sr-only">
+              Vehicle Model
+            </label>
+            <select
+              id="catalog-vehicle-filter"
+              value={currentVehicle ?? ""}
+              onChange={(e) => handleVehicleChange(e.target.value || undefined)}
+              disabled={modelsInScope.length === 0}
+              className="h-10 w-full rounded-sm border border-[var(--line)] bg-[#FAFAFB] px-3 text-xs font-semibold text-mx-black focus:border-[var(--red)] focus:outline-none disabled:opacity-50"
+            >
+              <option value="">
+                {modelsInScope.length === 0 ? "No vehicle models available" : "All vehicle models"}
+              </option>
+              {modelsInScope.map((m) => (
+                <option key={m.slug} value={m.slug}>
+                  {currentBrand ? m.name : `${m.brandName} ${m.name}`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {(currentSegment || currentBrand || currentVehicle) && (
+            <button
+              type="button"
+              onClick={handleClearVehicleFilters}
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-sm border border-[var(--line)] px-3.5 text-xs font-bold text-[var(--red)] hover:border-[var(--red)] hover:bg-[var(--red-soft)] transition-colors"
+            >
+              <X size={13} aria-hidden />
+              Reset vehicle
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Search — large, prominent, full-width */}
       <div className="w-full relative mb-4 md:mb-6">
         <div className="relative">

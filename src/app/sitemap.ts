@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/prisma";
 import { VEHICLE_CATEGORIES } from "@/lib/vehicle-categories";
+import { STOREFRONT_SEGMENTS } from "@/lib/catalog/storefront-segments";
 
 // Always the production domain — this file must never emit localhost URLs
 // for crawlers, regardless of local dev env overrides.
@@ -22,6 +23,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${APP_URL}/cancellation-policy`, lastModified: new Date(), changeFrequency: "yearly", priority: 0.3 },
     { url: `${APP_URL}/delete-account`, lastModified: new Date(), changeFrequency: "yearly", priority: 0.3 },
     { url: `${APP_URL}/vehicles`, lastModified: new Date(), changeFrequency: "weekly", priority: 0.8 },
+    ...STOREFRONT_SEGMENTS.map((s) => ({
+      url: `${APP_URL}/vehicles/${s.key}`,
+      lastModified: new Date(),
+      changeFrequency: "weekly" as const,
+      priority: 0.8,
+    })),
     ...VEHICLE_CATEGORIES.map((c) => ({
       url: `${APP_URL}/vehicles/${c.slug}`,
       lastModified: new Date(),

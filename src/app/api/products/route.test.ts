@@ -5,8 +5,12 @@ const getCallerRole = vi.fn();
 const findMany = vi.fn();
 const count = vi.fn();
 const findUnique = vi.fn();
+const resolveCatalogVehicleProductFilter = vi.fn();
 
 vi.mock("@/lib/auth/caller-role", () => ({ getCallerRole: (...a: unknown[]) => getCallerRole(...a) }));
+vi.mock("@/lib/catalog/segment-filter", () => ({
+  resolveCatalogVehicleProductFilter: (...a: unknown[]) => resolveCatalogVehicleProductFilter(...a),
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     product: {
@@ -48,6 +52,7 @@ describe("Products catalog API for B2C CUSTOMER and B2B DEALER", () => {
     findMany.mockResolvedValue([sampleProduct()]);
     count.mockResolvedValue(1);
     findUnique.mockResolvedValue(sampleProduct());
+    resolveCatalogVehicleProductFilter.mockResolvedValue({ where: {}, segmentKey: null });
   });
 
   it("GET /api/products allows CUSTOMER and includes active variants and mrp", async () => {
@@ -88,5 +93,29 @@ describe("Products catalog API for B2C CUSTOMER and B2B DEALER", () => {
       params: Promise.resolve({ id: "prod_1" }),
     });
     expect(inactiveRes.status).toBe(404);
+  });
+
+  it("GET /api/products forwards segment, brand, and vehicle filters to the DB filter resolver", async () => {
+    getCallerRole.mockResolvedValue("CUSTOMER");
+    resolveCatalogVehicleProductFilter.mockResolvedValueOnce({
+      where: { id: { in: ["prod_1"] } },
+      segmentKey: "two-wheeler",
+    });
+
+    const res = await listRoute.GET(
+      new NextRequest("http://localhost/api/products?segment=two-wheeler&brand=hero&vehicle=splendor-plus")
+    );
+    expect(res.status).toBe(200);
+    expect(resolveCatalogVehicleProductFilter).toHaveBeenCalledWith({
+      segment: "two-wheeler",
+      brand: "hero",
+      vehicle: "splendor-plus",
+      variant: null,
+      section: null,
+    });
+    expect(findMany.mock.calls[0][0].where).toMatchObject({
+      isActive: true,
+      id: { in: ["prod_1"] },
+    });
   });
 });

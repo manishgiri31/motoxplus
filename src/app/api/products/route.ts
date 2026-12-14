@@ -6,7 +6,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { buildSearchWhere } from "@/lib/product-search";
-import { getCompatibleProductIds, type CompatibilityFilter } from "@/lib/vehicle/compatibility";
+import { resolveCatalogVehicleProductFilter } from "@/lib/catalog/segment-filter";
 import { uniqueProductSlug } from "@/lib/slug";
 import { Prisma } from "@prisma/client";
 import { canReadProductCatalogForRole } from "@/lib/pricing/public-visibility";
@@ -60,6 +60,8 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const category = searchParams.get("category");
   const search = clampSearch(searchParams.get("search")) ?? null;
+  const segment = searchParams.get("segment");
+  const brand = searchParams.get("brand");
   const vehicleSlug = searchParams.get("vehicle");
   const variantSlug = searchParams.get("variant");
   const sectionSlug = searchParams.get("section");
@@ -75,37 +77,22 @@ export async function GET(req: NextRequest) {
   // Only admins may bypass the isActive filter
   const adminAll = adminAllParam && ["ADMIN", "SUPER_ADMIN"].includes(role!);
 
-  const searchWhere = search ? await buildSearchWhere(search, !adminAll) : {};
-
-  let vehicleWhere = {};
-  if (vehicleSlug) {
-    const vehicle = await prisma.vehicle.findUnique({ where: { slug: vehicleSlug } });
-    if (vehicle) {
-      const [selectedVariant, selectedSection] = await Promise.all([
-        variantSlug
-          ? prisma.vehicleVariant.findFirst({ where: { vehicleId: vehicle.id, slug: variantSlug } })
-          : Promise.resolve(null),
-        sectionSlug
-          ? prisma.vehiclePartSection.findFirst({ where: { slug: sectionSlug } })
-          : Promise.resolve(null),
-      ]);
-      const filter: CompatibilityFilter = {
-        vehicleId: vehicle.id,
-        variantId: selectedVariant?.id ?? null,
-        generationId: selectedVariant?.generationId ?? null,
-        sectionId: selectedSection?.id ?? null,
-      };
-      vehicleWhere = { id: { in: await getCompatibleProductIds(filter) } };
-    } else {
-      vehicleWhere = { id: { in: [] } };
-    }
-  }
+  const [searchWhere, vehicleFilter] = await Promise.all([
+    search ? buildSearchWhere(search, !adminAll) : Promise.resolve({}),
+    resolveCatalogVehicleProductFilter({
+      segment,
+      brand,
+      vehicle: vehicleSlug,
+      variant: variantSlug,
+      section: sectionSlug,
+    }),
+  ]);
 
   const where: any = {
     ...(adminAll ? {} : { isActive: true }),
     ...(category ? { category: { slug: category } } : {}),
     ...searchWhere,
-    ...vehicleWhere,
+    ...vehicleFilter.where,
   };
 
   const [products, total] = await Promise.all([

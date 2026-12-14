@@ -1,9 +1,15 @@
 import type { Powertrain, VehicleCategory } from "@prisma/client";
 import { unstable_cache } from "next/cache";
 import { BROWSABLE_CATEGORY_WHERE, productCategorySlugWhere } from "@/lib/catalog/storefront-categories";
+import { resolveCatalogVehicleProductFilter } from "@/lib/catalog/segment-filter";
+import {
+  STOREFRONT_SEGMENTS,
+  vehicleSegmentKey,
+  type StorefrontSegmentKey,
+} from "@/lib/catalog/storefront-segments";
 import { prisma } from "@/lib/prisma";
 import { buildSearchWhere } from "@/lib/product-search";
-import { getCompatibleProductIds, getCompatibleProducts, getCompatibilityCount, getVehicleSections, type CompatibilityFilter } from "@/lib/vehicle/compatibility";
+import { getCompatibleProducts, getCompatibilityCount, getVehicleSections, type CompatibilityFilter } from "@/lib/vehicle/compatibility";
 import { categoryBySlug, categoryByValue } from "@/lib/vehicle-categories";
 
 /**
@@ -26,6 +32,8 @@ export interface CatalogListParams {
   category?: string;
   search?: string;
   page: number;
+  segment?: string;
+  brand?: string;
   vehicle?: string;
   variant?: string;
   section?: string;
@@ -33,40 +41,18 @@ export interface CatalogListParams {
 
 async function fetchCatalogList(params: CatalogListParams) {
   const pageSize = 12;
-  const { page, search, category, vehicle, variant, section } = params;
+  const { page, search, category, segment, brand, vehicle, variant, section } = params;
 
-  const searchWhere = search ? await buildSearchWhere(search, true) : {};
-
-  let vehicleWhere = {};
-  let vehicleName: string | undefined;
-  if (vehicle) {
-    const v = await prisma.vehicle.findUnique({ where: { slug: vehicle } });
-    if (v) {
-      vehicleName = v.name;
-      const [selectedVariant, selectedSection] = await Promise.all([
-        variant
-          ? prisma.vehicleVariant.findFirst({ where: { vehicleId: v.id, slug: variant } })
-          : Promise.resolve(null),
-        section
-          ? prisma.vehiclePartSection.findFirst({ where: { slug: section } })
-          : Promise.resolve(null),
-      ]);
-      const filter: CompatibilityFilter = {
-        vehicleId: v.id,
-        variantId: selectedVariant?.id ?? null,
-        generationId: selectedVariant?.generationId ?? null,
-        sectionId: selectedSection?.id ?? null,
-      };
-      const productIds = await getCompatibleProductIds(filter);
-      vehicleWhere = { id: { in: productIds } };
-    }
-  }
+  const [searchWhere, vehicleFilter] = await Promise.all([
+    search ? buildSearchWhere(search, true) : Promise.resolve({}),
+    resolveCatalogVehicleProductFilter({ segment, brand, vehicle, variant, section }),
+  ]);
 
   const baseWhere = {
     isActive: true,
     ...(category && productCategorySlugWhere(category)),
     ...searchWhere,
-    ...vehicleWhere,
+    ...vehicleFilter.where,
   };
 
   const [products, categories, totalProducts] = await Promise.all([
@@ -92,14 +78,22 @@ async function fetchCatalogList(params: CatalogListParams) {
     prisma.product.count({ where: baseWhere }),
   ]);
 
-  return { products, categories, totalProducts, vehicleName, pageSize };
+  return {
+    products,
+    categories,
+    totalProducts,
+    vehicleName: vehicleFilter.vehicleName,
+    brandName: vehicleFilter.brandName,
+    segmentKey: vehicleFilter.segmentKey,
+    pageSize,
+  };
 }
 
-export const getCatalogList = unstable_cache(fetchCatalogList, ["catalog-list-v1"], {
+export const getCatalogList = unstable_cache(fetchCatalogList, ["catalog-list-v2"], {
   revalidate: CATALOG_REVALIDATE,
-  // "vehicles" too: the ?vehicle=/?variant=/?section= filter path resolves
-  // variant/section data fresh on a cache miss, so a stale hit could keep
-  // serving a product-id list computed against an edited variant/section.
+  // "vehicles" too: the ?segment=/?brand=/?vehicle=/?variant=/?section= filter path resolves
+  // vehicle/variant/section data fresh on a cache miss, so a stale hit could keep
+  // serving a product-id list computed against an edited vehicle/variant/section.
   tags: ["products", "categories", "vehicles"],
 });
 
@@ -374,5 +368,278 @@ async function fetchBrandVehicleCategory(params: BrandVehicleCategoryParams) {
 export const getBrandVehicleCategoryData = unstable_cache(
   fetchBrandVehicleCategory,
   ["brand-vehicle-category-v1"],
+  { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products", "categories"] }
+);
+
+// ── Storefront Segment Taxonomy, Homepage Showcase & Segment Drill-Down ──
+
+export interface FilterTaxonomyVehicle {
+  slug: string;
+  name: string;
+  segment: StorefrontSegmentKey;
+  categorySlug: string;
+  brandSlug: string;
+  brandName: string;
+  brandLogo: string | null;
+}
+
+async function fetchVehicleFilterTaxonomy(): Promise<FilterTaxonomyVehicle[]> {
+  const vehicles = await prisma.vehicle.findMany({
+    where: { isActive: true, manufacturer: { isActive: true } },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+    select: {
+      slug: true,
+      name: true,
+      category: true,
+      powertrain: true,
+      searchAliases: true,
+      manufacturer: { select: { slug: true, name: true, logo: true } },
+    },
+  });
+
+  return vehicles.map((v) => ({
+    slug: v.slug,
+    name: v.name,
+    segment: vehicleSegmentKey(v),
+    categorySlug: categoryByValue(v.category)?.slug ?? "motorcycle",
+    brandSlug: v.manufacturer.slug,
+    brandName: v.manufacturer.name,
+    brandLogo: v.manufacturer.logo,
+  }));
+}
+
+export const getVehicleFilterTaxonomy = unstable_cache(
+  fetchVehicleFilterTaxonomy,
+  ["vehicle-filter-taxonomy-v1"],
+  { revalidate: CATALOG_REVALIDATE, tags: ["vehicles"] }
+);
+
+export interface SegmentBrandSummary {
+  slug: string;
+  name: string;
+  logo: string | null;
+  vehicleCount: number;
+}
+
+export interface HomepageSegmentData {
+  key: StorefrontSegmentKey;
+  label: string;
+  tagline: string;
+  description: string;
+  heroImage: string | null;
+  brandCount: number;
+  vehicleCount: number;
+  productCount: number;
+  brands: SegmentBrandSummary[];
+  featuredProducts: any[];
+}
+
+async function fetchHomepageSegmentShowcase(): Promise<HomepageSegmentData[]> {
+  const [vehicles, vehicleTypes] = await Promise.all([
+    prisma.vehicle.findMany({
+      where: { isActive: true, manufacturer: { isActive: true } },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        category: true,
+        powertrain: true,
+        searchAliases: true,
+        heroImage: true,
+        manufacturer: { select: { slug: true, name: true, logo: true, sortOrder: true } },
+      },
+    }),
+    prisma.vehicleType.findMany({ where: { heroImage: { not: null } } }),
+  ]);
+
+  const typeImageByCategory = new Map(vehicleTypes.map((t) => [t.category, t.heroImage]));
+
+  const results = await Promise.all(
+    STOREFRONT_SEGMENTS.map(async (seg) => {
+      const segVehicles = vehicles.filter((v) => vehicleSegmentKey(v) === seg.key);
+      const brandMap = new Map<string, SegmentBrandSummary & { sortOrder: number }>();
+      let heroImage: string | null = null;
+
+      for (const cat of seg.categories) {
+        const curated = typeImageByCategory.get(cat);
+        if (curated) {
+          heroImage = curated;
+          break;
+        }
+      }
+
+      for (const v of segVehicles) {
+        if (!heroImage && v.heroImage) heroImage = v.heroImage;
+        const prev = brandMap.get(v.manufacturer.slug);
+        if (prev) {
+          prev.vehicleCount += 1;
+        } else {
+          brandMap.set(v.manufacturer.slug, {
+            slug: v.manufacturer.slug,
+            name: v.manufacturer.name,
+            logo: v.manufacturer.logo,
+            vehicleCount: 1,
+            sortOrder: v.manufacturer.sortOrder,
+          });
+        }
+      }
+
+      const brands = Array.from(brandMap.values())
+        .sort((a, b) => a.sortOrder - b.sortOrder || b.vehicleCount - a.vehicleCount || a.name.localeCompare(b.name))
+        .map(({ sortOrder: _so, ...b }) => b);
+
+      const productFilter = await resolveCatalogVehicleProductFilter({ segment: seg.key });
+      const where = { isActive: true, ...productFilter.where };
+
+      const [productCount, featuredProducts] = await Promise.all([
+        prisma.product.count({ where }),
+        (prisma.product as any).findMany({
+          where,
+          include: {
+            category: true,
+            productImages: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }], take: 1 },
+          },
+          take: 8,
+          orderBy: [{ stockStatus: "asc" }, { createdAt: "desc" }],
+        }),
+      ]);
+
+      return {
+        key: seg.key,
+        label: seg.label,
+        tagline: seg.tagline,
+        description: seg.description,
+        heroImage,
+        brandCount: brands.length,
+        vehicleCount: segVehicles.length,
+        productCount,
+        brands: brands.slice(0, 8),
+        featuredProducts,
+      };
+    })
+  );
+
+  return results;
+}
+
+export const getHomepageSegmentShowcase = unstable_cache(
+  fetchHomepageSegmentShowcase,
+  ["homepage-segment-showcase-v1"],
+  { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products", "categories"] }
+);
+
+export interface SegmentExplorerParams {
+  segmentKey: StorefrontSegmentKey;
+  brandSlug?: string | null;
+  vehicleSlug?: string | null;
+  page?: number;
+}
+
+async function fetchSegmentExplorerData(params: SegmentExplorerParams) {
+  const pageSize = 12;
+  const page = Math.max(1, params.page ?? 1);
+  const { segmentKey, brandSlug, vehicleSlug } = params;
+
+  const allVehicles = await prisma.vehicle.findMany({
+    where: { isActive: true, manufacturer: { isActive: true } },
+    include: { manufacturer: { select: { name: true, slug: true, logo: true, sortOrder: true } } },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+  });
+
+  const segmentVehicles = allVehicles.filter((v) => vehicleSegmentKey(v) === segmentKey);
+
+  const brandMap = new Map<string, SegmentBrandSummary & { sortOrder: number }>();
+  for (const v of segmentVehicles) {
+    const prev = brandMap.get(v.manufacturer.slug);
+    if (prev) {
+      prev.vehicleCount += 1;
+    } else {
+      brandMap.set(v.manufacturer.slug, {
+        slug: v.manufacturer.slug,
+        name: v.manufacturer.name,
+        logo: v.manufacturer.logo,
+        vehicleCount: 1,
+        sortOrder: v.manufacturer.sortOrder,
+      });
+    }
+  }
+  const brands: SegmentBrandSummary[] = Array.from(brandMap.values())
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+    .map(({ sortOrder: _so, ...b }) => b);
+
+  const selectedBrand = brandSlug ? brands.find((b) => b.slug === brandSlug) ?? null : null;
+  const effectiveBrandSlug = selectedBrand?.slug ?? (brandSlug ? brandSlug : null);
+
+  const filteredVehicles = effectiveBrandSlug
+    ? segmentVehicles.filter((v) => v.manufacturer.slug === effectiveBrandSlug)
+    : segmentVehicles;
+
+  const selectedVehicle = vehicleSlug
+    ? filteredVehicles.find((v) => v.slug === vehicleSlug) ?? null
+    : null;
+
+  const productFilter = await resolveCatalogVehicleProductFilter({
+    segment: segmentKey,
+    brand: effectiveBrandSlug,
+    vehicle: selectedVehicle?.slug ?? (vehicleSlug || null),
+  });
+
+  const where = { isActive: true, ...productFilter.where };
+  const [products, totalProducts] = await Promise.all([
+    (prisma.product as any).findMany({
+      where,
+      include: {
+        category: true,
+        productImages: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }], take: 1 },
+        variants: {
+          where: { isActive: true, color: { not: null } },
+          select: { color: true },
+          take: 6,
+        },
+      },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      orderBy: [{ source: "asc" }, { stockStatus: "asc" }, { createdAt: "desc" }],
+    }),
+    prisma.product.count({ where }),
+  ]);
+
+  return {
+    brands,
+    vehicles: filteredVehicles.map((v) => {
+      const cat = categoryByValue(v.category);
+      return {
+        id: v.id,
+        slug: v.slug,
+        name: v.name,
+        engineCc: v.engineCc,
+        yearFrom: v.yearFrom,
+        yearTo: v.yearTo,
+        heroImage: v.heroImage,
+        powertrain: v.powertrain,
+        manufacturer: { name: v.manufacturer.name, slug: v.manufacturer.slug, logo: v.manufacturer.logo },
+        segment: cat ? { slug: cat.slug, label: cat.label } : undefined,
+      };
+    }),
+    selectedBrand,
+    selectedVehicle: selectedVehicle
+      ? {
+          slug: selectedVehicle.slug,
+          name: selectedVehicle.name,
+          categorySlug: categoryByValue(selectedVehicle.category)?.slug ?? "motorcycle",
+          manufacturerName: selectedVehicle.manufacturer.name,
+        }
+      : null,
+    products,
+    totalProducts,
+    page,
+    pageSize,
+  };
+}
+
+export const getSegmentExplorerData = unstable_cache(
+  fetchSegmentExplorerData,
+  ["segment-explorer-v1"],
   { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products", "categories"] }
 );
