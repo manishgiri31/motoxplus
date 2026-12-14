@@ -118,4 +118,34 @@ describe("Products catalog API for B2C CUSTOMER and B2B DEALER", () => {
       id: { in: ["prod_1"] },
     });
   });
+
+  it("GET /api/products applies brand_asc and category_asc sorting and echoes sort", async () => {
+    getCallerRole.mockResolvedValue("DEALER");
+
+    const brandRes = await listRoute.GET(
+      new NextRequest("http://localhost/api/products?sort=brand_asc")
+    );
+    expect(brandRes.status).toBe(200);
+    expect(findMany.mock.calls[0][0].orderBy).toEqual([
+      { brand: "asc" },
+      { category: { name: "asc" } },
+      { name: "asc" },
+    ]);
+    const brandBody = await brandRes.json();
+    expect(brandBody.sort).toBe("brand_asc");
+
+    findMany.mockClear();
+
+    const categoryRes = await listRoute.GET(
+      new NextRequest("http://localhost/api/products?sort=category_asc")
+    );
+    expect(categoryRes.status).toBe(200);
+    expect(findMany.mock.calls[0][0].orderBy).toEqual([
+      { category: { name: "asc" } },
+      { brand: "asc" },
+      { name: "asc" },
+    ]);
+    const categoryBody = await categoryRes.json();
+    expect(categoryBody.sort).toBe("category_asc");
+  });
 });

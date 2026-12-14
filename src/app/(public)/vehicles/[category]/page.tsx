@@ -20,7 +20,13 @@ import { cn } from "@/lib/utils";
 
 interface CategoryPageProps {
   params: Promise<{ category: string }>;
-  searchParams: Promise<{ brand?: string; vehicle?: string; page?: string }>;
+  searchParams: Promise<{
+    brand?: string;
+    vehicle?: string;
+    category?: string;
+    sort?: string;
+    page?: string;
+  }>;
 }
 
 export async function generateMetadata(props: CategoryPageProps): Promise<Metadata> {
@@ -33,6 +39,7 @@ export async function generateMetadata(props: CategoryPageProps): Promise<Metada
       segmentKey,
       brandSlug: searchParams.brand ?? null,
       vehicleSlug: searchParams.vehicle ?? null,
+      categorySlug: searchParams.category ?? null,
       page: 1,
     });
     const title = data.selectedVehicle
@@ -74,6 +81,8 @@ export default async function VehicleCategoryPage(props: CategoryPageProps) {
         segmentKey,
         brandSlug: searchParams.brand ?? null,
         vehicleSlug: searchParams.vehicle ?? null,
+        categorySlug: searchParams.category ?? null,
+        sort: searchParams.sort ?? null,
         page,
       }),
       getServerSession(authOptions),
@@ -86,6 +95,9 @@ export default async function VehicleCategoryPage(props: CategoryPageProps) {
         vehicles={JSON.parse(JSON.stringify(data.vehicles))}
         selectedBrand={JSON.parse(JSON.stringify(data.selectedBrand))}
         selectedVehicle={JSON.parse(JSON.stringify(data.selectedVehicle))}
+        categories={JSON.parse(JSON.stringify(data.categories))}
+        currentCategory={searchParams.category ?? null}
+        currentSort={data.sort}
         products={JSON.parse(JSON.stringify(data.products))}
         totalProducts={data.totalProducts}
         currentPage={data.page}

@@ -8,7 +8,13 @@ import { parsePageParam } from "@/lib/query-limits";
 import { buildMetadata } from "@/lib/seo";
 
 interface ElectricPageProps {
-  searchParams: Promise<{ brand?: string; vehicle?: string; page?: string }>;
+  searchParams: Promise<{
+    brand?: string;
+    vehicle?: string;
+    category?: string;
+    sort?: string;
+    page?: string;
+  }>;
 }
 
 export async function generateMetadata(props: ElectricPageProps): Promise<Metadata> {
@@ -18,6 +24,7 @@ export async function generateMetadata(props: ElectricPageProps): Promise<Metada
     segmentKey: "e-vehicle",
     brandSlug: searchParams.brand ?? null,
     vehicleSlug: searchParams.vehicle ?? null,
+    categorySlug: searchParams.category ?? null,
     page: 1,
   });
 
@@ -46,6 +53,8 @@ export default async function ElectricVehiclesPage(props: ElectricPageProps) {
       segmentKey: "e-vehicle",
       brandSlug: searchParams.brand ?? null,
       vehicleSlug: searchParams.vehicle ?? null,
+      categorySlug: searchParams.category ?? null,
+      sort: searchParams.sort ?? null,
       page,
     }),
     getServerSession(authOptions),
@@ -58,6 +67,9 @@ export default async function ElectricVehiclesPage(props: ElectricPageProps) {
       vehicles={JSON.parse(JSON.stringify(data.vehicles))}
       selectedBrand={JSON.parse(JSON.stringify(data.selectedBrand))}
       selectedVehicle={JSON.parse(JSON.stringify(data.selectedVehicle))}
+      categories={JSON.parse(JSON.stringify(data.categories))}
+      currentCategory={searchParams.category ?? null}
+      currentSort={data.sort}
       products={JSON.parse(JSON.stringify(data.products))}
       totalProducts={data.totalProducts}
       currentPage={data.page}

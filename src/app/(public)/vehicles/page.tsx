@@ -15,7 +15,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { getHomepageSegmentShowcase } from "@/lib/catalog/queries";
 import { VEHICLE_GROUPS, categoryByValue } from "@/lib/vehicle-categories";
-import { SegmentIcon } from "@/components/catalog/segment-icon";
+import { SegmentVisual } from "@/components/catalog/segment-visual";
 import { Eyebrow } from "@/components/ui/technical";
 
 export const metadata: Metadata = {
@@ -85,22 +85,20 @@ export default async function VehiclesPage() {
               <Link
                 key={seg.key}
                 href={`/vehicles/${seg.key}`}
-                className="group relative flex min-h-[176px] flex-col justify-between overflow-hidden rounded-sm border border-[var(--line)] bg-[var(--paper)] p-5 transition-all hover:border-[var(--red)] hover:bg-white"
+                className="group relative flex flex-col overflow-hidden rounded-sm border border-[var(--line)] bg-white transition-all hover:border-[var(--red)] hover:shadow-sm"
               >
-                <div className="flex items-start justify-between">
-                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-sm bg-mx-black text-white transition-colors group-hover:bg-[var(--red)]">
-                    <SegmentIcon segment={seg.key} size={20} />
-                  </span>
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-[var(--line)] bg-white text-mx-black transition-colors group-hover:border-[var(--red)] group-hover:bg-[var(--red)] group-hover:text-white">
+                <div className="relative h-32 w-full overflow-hidden border-b border-[var(--line)] bg-[#F5F5F7]">
+                  <SegmentVisual segment={seg.key} heroImage={seg.heroImage} alt={seg.label} />
+                  <span className="absolute right-2.5 top-2.5 z-10 inline-flex h-8 w-8 items-center justify-center rounded-sm border border-[var(--line)] bg-white/95 text-mx-black transition-colors group-hover:border-[var(--red)] group-hover:bg-[var(--red)] group-hover:text-white">
                     <ArrowUpRight size={15} aria-hidden />
                   </span>
                 </div>
-                <div className="mt-4">
+                <div className="flex flex-1 flex-col p-4">
                   <h2 className="font-display text-lg font-bold text-mx-black group-hover:text-[var(--red)] transition-colors">
                     {seg.label}
                   </h2>
                   <p className="mt-1 line-clamp-2 text-xs text-[var(--muted)]">{seg.tagline}</p>
-                  <p className="mt-3 text-xs font-semibold text-mx-black tnum">
+                  <p className="mt-auto pt-3 text-xs font-semibold text-mx-black tnum">
                     {seg.brandCount} {seg.brandCount === 1 ? "brand" : "brands"} · {seg.vehicleCount} {seg.vehicleCount === 1 ? "model" : "models"} ·{" "}
                     <span className="text-[var(--red)]">{seg.productCount} parts</span>
                   </p>

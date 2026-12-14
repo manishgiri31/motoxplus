@@ -18,6 +18,7 @@ export default async function ProductsPage(
       category?: string;
       search?: string;
       page?: string;
+      sort?: string;
       segment?: string;
       brand?: string;
       vehicle?: string;
@@ -43,6 +44,7 @@ export default async function ProductsPage(
       category: searchParams.category,
       search,
       page,
+      sort: searchParams.sort,
       segment: currentSegment,
       brand: currentBrand,
       vehicle: searchParams.vehicle,
@@ -94,6 +96,7 @@ export default async function ProductsPage(
         pageSize={pageSize}
         currentCategory={searchParams.category}
         currentSearch={search}
+        currentSort={catalog.sort}
         currentSegment={currentSegment}
         currentBrand={currentBrand}
         currentVehicle={searchParams.vehicle}

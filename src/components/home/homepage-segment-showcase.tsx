@@ -2,27 +2,23 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { ArrowRight, ArrowUpRight, Package, Search } from "lucide-react";
 import type { HomepageSegmentData } from "@/lib/catalog/queries";
 import type { StorefrontSegmentKey } from "@/lib/catalog/storefront-segments";
 import { SegmentIcon } from "@/components/catalog/segment-icon";
+import { SegmentVisual } from "@/components/catalog/segment-visual";
+import {
+  BrandLogo,
+  PartThumbnail,
+  resolveProductThumb,
+} from "@/components/catalog/visual-cards";
+import { VehicleImage } from "@/components/vehicles/vehicle-image";
 import { getExGstFromInclusive } from "@/lib/pricing/compute";
 import { cn } from "@/lib/utils";
 
 interface Props {
   segments: HomepageSegmentData[];
   isCustomer: boolean;
-}
-
-function productThumb(product: {
-  images?: string[];
-  productImages?: { imageUrl: string; isPrimary: boolean }[];
-}): string | undefined {
-  if (product.productImages && product.productImages.length > 0) {
-    return (product.productImages.find((i) => i.isPrimary) ?? product.productImages[0]).imageUrl;
-  }
-  return product.images?.[0];
 }
 
 export function HomepageSegmentShowcase({ segments, isCustomer }: Props) {
@@ -82,51 +78,45 @@ export function HomepageSegmentShowcase({ segments, isCustomer }: Props) {
           </div>
 
           {/* Above-the-fold 4 Vehicle Segment Cards */}
-          <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4" aria-label="Vehicle segments">
+          <div className="mt-7 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 lg:gap-4" aria-label="Vehicle segments">
             {segments.map((seg) => {
               const hasLiveCatalog = seg.vehicleCount > 0 || seg.productCount > 0;
               return (
                 <Link
                   key={seg.key}
                   href={`/vehicles/${seg.key}`}
-                  className="group relative flex min-h-[188px] flex-col justify-between overflow-hidden rounded-sm border border-[var(--line)] bg-white p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--red)] hover:shadow-[0_10px_28px_-14px_rgba(10,10,11,0.28)]"
+                  className="group relative flex flex-col overflow-hidden rounded-sm border border-[var(--line)] bg-white transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--red)] hover:shadow-[0_10px_28px_-14px_rgba(10,10,11,0.28)]"
                 >
-                  {seg.heroImage && (
-                    <>
-                      <Image
-                        src={seg.heroImage}
-                        alt=""
-                        fill
-                        unoptimized
-                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                        className="object-cover opacity-[0.12] transition-transform duration-500 group-hover:scale-105 group-hover:opacity-[0.18]"
-                      />
-                      <div aria-hidden className="absolute inset-0 bg-gradient-to-br from-white via-white/90 to-white/75" />
-                    </>
-                  )}
-
-                  <div className="relative z-10 flex items-start justify-between gap-3">
-                    <span className="inline-flex h-11 w-11 items-center justify-center rounded-sm bg-mx-black text-white transition-colors group-hover:bg-[var(--red)]">
-                      <SegmentIcon segment={seg.key} size={22} />
-                    </span>
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-[var(--line)] text-mx-black transition-colors group-hover:border-[var(--red)] group-hover:bg-[var(--red)] group-hover:text-white">
-                      <ArrowUpRight size={16} aria-hidden />
+                  <div className="relative h-32 sm:h-36 w-full overflow-hidden border-b border-[var(--line)] bg-[#F5F5F7]">
+                    <SegmentVisual
+                      segment={seg.key}
+                      heroImage={seg.heroImage}
+                      alt={seg.label}
+                    />
+                    <span className="absolute right-2.5 top-2.5 z-10 inline-flex h-8 w-8 items-center justify-center rounded-sm border border-[var(--line)] bg-white/95 text-mx-black transition-colors group-hover:border-[var(--red)] group-hover:bg-[var(--red)] group-hover:text-white">
+                      <ArrowUpRight size={15} aria-hidden />
                     </span>
                   </div>
 
-                  <div className="relative z-10 mt-5">
-                    <h2 className="font-display text-xl font-bold tracking-tight text-mx-black group-hover:text-[var(--red)] transition-colors">
-                      {seg.label}
-                    </h2>
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
-                      {seg.tagline}
-                    </p>
+                  <div className="flex flex-1 flex-col justify-between p-4">
+                    <div>
+                      <h2 className="font-display text-lg font-bold tracking-tight text-mx-black transition-colors group-hover:text-[var(--red)]">
+                        {seg.label}
+                      </h2>
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[var(--muted)]">
+                        {seg.tagline}
+                      </p>
+                    </div>
 
-                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3 text-xs font-semibold tnum">
+                    <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--line)] pt-3 text-xs font-semibold tnum">
                       {hasLiveCatalog ? (
                         <>
                           <span className="text-mx-black">
                             {seg.brandCount} {seg.brandCount === 1 ? "Brand" : "Brands"}
+                          </span>
+                          <span aria-hidden className="text-[var(--muted)]">·</span>
+                          <span className="text-mx-black">
+                            {seg.vehicleCount} {seg.vehicleCount === 1 ? "Model" : "Models"}
                           </span>
                           <span aria-hidden className="text-[var(--muted)]">·</span>
                           <span className="text-[var(--red)]">
@@ -226,24 +216,16 @@ export function HomepageSegmentShowcase({ segments, isCustomer }: Props) {
                       href={`/vehicles/${active.key}?brand=${encodeURIComponent(brand.slug)}`}
                       className="group flex flex-col items-center justify-center gap-2 rounded-sm border border-[var(--line)] bg-[#FAFAFB] px-3 py-3 text-center transition-colors hover:border-[var(--red)] hover:bg-white"
                     >
-                      {brand.logo ? (
-                        <Image
-                          src={brand.logo}
-                          alt={brand.name}
-                          width={56}
-                          height={24}
-                          unoptimized
-                          className="h-6 w-auto object-contain"
-                        />
-                      ) : (
-                        <span className="text-sm font-bold text-mx-black group-hover:text-[var(--red)]">
+                      <BrandLogo name={brand.name} logo={brand.logo} size="md" />
+                      <div className="min-w-0 w-full">
+                        <div className="truncate text-xs font-bold text-mx-black group-hover:text-[var(--red)]">
                           {brand.name}
-                        </span>
-                      )}
-                      <span className="text-[11px] font-medium text-[var(--muted)] tnum">
-                        {brand.logo ? `${brand.name} · ` : ""}
-                        {brand.vehicleCount} {brand.vehicleCount === 1 ? "model" : "models"}
-                      </span>
+                        </div>
+                        <div className="mt-0.5 text-[10px] font-medium text-[var(--muted)] tnum">
+                          {brand.vehicleCount} {brand.vehicleCount === 1 ? "model" : "models"} · {brand.partCount}{" "}
+                          {brand.partCount === 1 ? "part" : "parts"}
+                        </div>
+                      </div>
                     </Link>
                   ))}
                 </div>
@@ -256,6 +238,70 @@ export function HomepageSegmentShowcase({ segments, isCustomer }: Props) {
                 </div>
               )}
             </div>
+
+            {/* Active Segment Popular Vehicle Models */}
+            {active.models.length > 0 && (
+              <div className="mt-8">
+                <div className="flex items-center justify-between gap-4">
+                  <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+                    Popular {active.label} Models
+                  </h3>
+                  <Link
+                    href={`/products?segment=${active.key}`}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-[var(--red)] hover:underline"
+                  >
+                    Filter parts by model <ArrowRight size={13} aria-hidden />
+                  </Link>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {active.models.map((model) => (
+                    <Link
+                      key={model.slug}
+                      href={`/vehicles/${active.key}?brand=${encodeURIComponent(model.manufacturer.slug)}&vehicle=${encodeURIComponent(model.slug)}`}
+                      className="group flex flex-col overflow-hidden rounded-sm border border-[var(--line)] bg-white transition-colors hover:border-[var(--red)]"
+                    >
+                      <div className="relative h-28 sm:h-32 w-full overflow-hidden border-b border-[var(--line)] bg-[#F5F5F7]">
+                        <VehicleImage
+                          src={model.heroImage}
+                          alt={`${model.manufacturer.name} ${model.name}`}
+                          logId={`home-${model.slug}`}
+                          sizes="(max-width: 640px) 50vw, 25vw"
+                          className="p-2.5 transition-transform duration-300 group-hover:scale-105"
+                        />
+                        <div className="absolute left-2 top-2">
+                          <BrandLogo
+                            name={model.manufacturer.name}
+                            logo={model.manufacturer.logo}
+                            size="xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-1 flex-col p-3">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                          {model.manufacturer.name}
+                        </span>
+                        <h4 className="mt-0.5 line-clamp-1 text-sm font-bold text-mx-black transition-colors group-hover:text-[var(--red)]">
+                          {model.name}
+                        </h4>
+                        <div className="mt-auto flex items-center justify-between pt-2 text-[11px] font-semibold text-[var(--muted)] tnum">
+                          <span>
+                            {model.powertrain === "ELECTRIC"
+                              ? "EV"
+                              : model.engineCc
+                                ? `${model.engineCc}cc`
+                                : "Model"}
+                          </span>
+                          <span className="text-[var(--red)]">
+                            {model.partCount} {model.partCount === 1 ? "part" : "parts"}
+                          </span>
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Active Segment Featured Spare Parts */}
             <div className="mt-8">
@@ -274,37 +320,33 @@ export function HomepageSegmentShowcase({ segments, isCustomer }: Props) {
               {active.featuredProducts.length > 0 ? (
                 <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4 md:gap-4">
                   {active.featuredProducts.map((product) => {
-                    const thumb = productThumb(product);
+                    const thumb = resolveProductThumb(product);
                     return (
                       <Link
                         key={product.id}
                         href={`/products/${product.slug}?segment=${active.key}`}
                         className="group flex flex-col overflow-hidden rounded-sm border border-[var(--line)] bg-white transition-colors hover:border-[var(--red)]"
                       >
-                        <div className="relative aspect-square bg-[#F5F5F7] overflow-hidden border-b border-[var(--line)]">
-                          {thumb ? (
-                            <Image
-                              src={thumb}
-                              alt={product.name}
-                              fill
-                              unoptimized
-                              sizes="(max-width: 768px) 50vw, 25vw"
-                              className="object-cover transition-transform duration-300 group-hover:scale-105"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-4xl font-black text-mx-black/15">
-                              ◈
-                            </div>
-                          )}
+                        <div className="relative border-b border-[var(--line)] bg-[#F5F5F7]">
+                          <PartThumbnail
+                            src={thumb}
+                            alt={product.name}
+                            className="h-44 sm:h-48 rounded-none"
+                          />
                           <span className="absolute left-2 top-2 rounded-full bg-mx-black/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
                             {product.category?.name ?? "Part"}
                           </span>
                         </div>
 
                         <div className="flex flex-1 flex-col p-3.5">
-                          <span className="font-mono text-[11px] text-[var(--muted)] truncate">
-                            {product.partNumber}
-                          </span>
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-bold uppercase tracking-wide text-[var(--red)] truncate">
+                              {product.brand || "MOTOXPLUS"}
+                            </span>
+                            <span className="font-mono text-[var(--muted)] truncate">
+                              {product.partNumber}
+                            </span>
+                          </div>
                           <h4 className="mt-1 line-clamp-2 text-sm font-bold text-mx-black group-hover:text-[var(--red)] transition-colors">
                             {product.name}
                           </h4>

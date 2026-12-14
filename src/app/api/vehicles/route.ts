@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { checkIPRateLimit } from "@/lib/auth/rate-limit";
 import { getClientIP } from "@/lib/auth/middleware";
+import { vehicleSegmentKey } from "@/lib/catalog/storefront-segments";
 
 export const revalidate = 86400; // 24h — matches the ~24h cache the mobile app was asked to use
 
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
   const [manufacturers, latestVariant, latestVehicle, latestManufacturer] = await Promise.all([
     prisma.vehicleManufacturer.findMany({
       where: { isActive: true },
-      orderBy: { sortOrder: "asc" },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       select: {
         id: true,
         name: true,
@@ -29,19 +30,23 @@ export async function GET(req: NextRequest) {
         logo: true,
         vehicles: {
           where: { isActive: true },
-          orderBy: { sortOrder: "asc" },
+          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
           select: {
             id: true,
             name: true,
             slug: true,
             category: true,
+            powertrain: true,
+            searchAliases: true,
             heroImage: true,
             engineCc: true,
             yearFrom: true,
             yearTo: true,
+            gallery: { orderBy: { sortOrder: "asc" }, take: 1, select: { imageUrl: true } },
+            _count: { select: { compatibilities: { where: { isActive: true, product: { isActive: true } } } } },
             variants: {
               where: { isActive: true },
-              orderBy: { sortOrder: "asc" },
+              orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
               select: {
                 id: true,
                 slug: true,
@@ -74,28 +79,42 @@ export async function GET(req: NextRequest) {
     return new NextResponse(null, { status: 304, headers: { ETag: etag } });
   }
 
-  const brands = manufacturers.map((m) => ({
-    id: m.id,
-    name: m.name,
-    slug: m.slug,
-    logoUrl: m.logo,
-    models: m.vehicles.map((v) => ({
-      id: v.id,
-      name: v.name,
-      slug: v.slug,
-      category: v.category,
-      heroImage: v.heroImage,
-      variants: v.variants.map((variant) => ({
-        id: variant.id,
-        slug: variant.slug,
-        name: variant.name,
-        generationName: variant.generation?.name ?? null,
-        yearFrom: variant.yearFrom ?? variant.generation?.yearFrom ?? v.yearFrom ?? null,
-        yearTo: variant.yearTo ?? variant.generation?.yearTo ?? v.yearTo ?? null,
-        engineCc: variant.engineCc ?? v.engineCc ?? null,
-      })),
-    })),
-  }));
+  const brands = manufacturers.map((m) => {
+    const models = m.vehicles.map((v) => {
+      const image = v.heroImage ?? v.gallery[0]?.imageUrl ?? null;
+      return {
+        id: v.id,
+        name: v.name,
+        slug: v.slug,
+        category: v.category,
+        powertrain: v.powertrain,
+        segment: vehicleSegmentKey(v),
+        heroImage: image,
+        image,
+        partCount: v._count.compatibilities,
+        variants: v.variants.map((variant) => ({
+          id: variant.id,
+          slug: variant.slug,
+          name: variant.name,
+          generationName: variant.generation?.name ?? null,
+          yearFrom: variant.yearFrom ?? variant.generation?.yearFrom ?? v.yearFrom ?? null,
+          yearTo: variant.yearTo ?? variant.generation?.yearTo ?? v.yearTo ?? null,
+          engineCc: variant.engineCc ?? v.engineCc ?? null,
+        })),
+      };
+    });
+
+    return {
+      id: m.id,
+      name: m.name,
+      slug: m.slug,
+      logoUrl: m.logo,
+      logo: m.logo,
+      modelCount: models.length,
+      partCount: models.reduce((sum, item) => sum + item.partCount, 0),
+      models,
+    };
+  });
 
   return NextResponse.json(
     { brands, updatedAt },

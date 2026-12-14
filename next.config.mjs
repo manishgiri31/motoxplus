@@ -102,8 +102,6 @@ const nextConfig = {
         destination: "https://motoxplus.com/:path*",
         permanent: true,
       },
-      // The old catch-all "Commercial" vehicle category was split into segments (Flyway V8).
-      { source: "/vehicles/commercial", destination: "/vehicles#commercial", permanent: true },
     ];
   },
 

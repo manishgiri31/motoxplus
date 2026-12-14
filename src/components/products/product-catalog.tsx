@@ -6,12 +6,21 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Search, Lock, Package, ChevronLeft, ChevronRight, X, Clock, Zap, Heart, Eye, Scale, Check, Palette, LayoutGrid } from "lucide-react";
+import { Search, Lock, Package, ChevronLeft, ChevronRight, X, Clock, Zap, Heart, Eye, Scale, Check, Palette, LayoutGrid, Layers } from "lucide-react";
 import { productStockLabel } from "@/lib/stock-status";
 import { getExGstFromInclusive } from "@/lib/pricing/compute";
 import { STOREFRONT_SEGMENTS, type StorefrontSegmentKey } from "@/lib/catalog/storefront-segments";
+import { PRODUCT_SORT_OPTIONS, type ProductSortKey } from "@/lib/catalog/product-sorting";
 import type { FilterTaxonomyVehicle } from "@/lib/catalog/queries";
 import { SegmentIcon } from "@/components/catalog/segment-icon";
+import {
+  BrandLogo,
+  PartThumbnail,
+  groupProductsBy,
+  resolveProductThumb,
+  type ProductGroupMode,
+} from "@/components/catalog/visual-cards";
+import { VehicleImage } from "@/components/vehicles/vehicle-image";
 
 const RECENT_KEY = "motox_recent_searches";
 const WISHLIST_KEY = "motox_wishlist";
@@ -24,12 +33,13 @@ interface Product {
   id: string;
   slug: string;
   name: string;
+  brand?: string | null;
   sku: string;
   partNumber: string;
   description: string | null;
   images: string[];
   productImages?: ProductImage[];
-  variants?: { color: string | null }[];
+  variants?: { color: string | null; imageUrl?: string | null; images?: { imageUrl?: string | null }[] }[];
   compatibility: string[];
   price: number;
   mrp?: number | null;
@@ -58,12 +68,10 @@ function toggleWishlist(id: string): string[] {
 }
 
 function productThumb(product: Product): string | undefined {
-  return product.productImages && product.productImages.length > 0
-    ? (product.productImages.find((i) => i.isPrimary) || product.productImages[0]).imageUrl
-    : product.images[0];
+  return resolveProductThumb(product) ?? undefined;
 }
 
-interface Category { id: string; name: string; slug: string; }
+interface Category { id: string; name: string; slug: string; image?: string | null; }
 
 interface Suggestion {
   id: string;
@@ -85,6 +93,7 @@ interface Props {
   pageSize: number;
   currentCategory?: string;
   currentSearch?: string;
+  currentSort?: ProductSortKey;
   currentSegment?: StorefrontSegmentKey;
   currentBrand?: string;
   currentVehicle?: string;
@@ -151,6 +160,7 @@ export function ProductCatalog({
   pageSize,
   currentCategory,
   currentSearch,
+  currentSort = "popular",
   currentSegment,
   currentBrand,
   currentVehicle,
@@ -167,7 +177,7 @@ export function ProductCatalog({
   // untouched (commit 7ec1eb6 — showing wholesale to guests is deliberate).
   const isCustomer = session?.user?.role === "CUSTOMER";
 
-  // Preserves active segment/brand/vehicle/variant/section filters across search,
+  // Preserves active segment/brand/vehicle/variant/section/sort filters across search,
   // category, pagination, and into product detail pages. Keys explicitly set in
   // `extra` (including undefined) override the current value.
   const buildParams = useCallback((extra: Record<string, string | undefined>) => {
@@ -177,6 +187,7 @@ export function ProductCatalog({
       vehicle: currentVehicle,
       variant: currentVariant,
       section: currentSection,
+      sort: currentSort && currentSort !== "popular" ? currentSort : undefined,
       ...extra,
     };
     const params = new URLSearchParams();
@@ -184,17 +195,33 @@ export function ProductCatalog({
       if (value) params.set(key, value);
     }
     return params;
-  }, [currentSegment, currentBrand, currentVehicle, currentVariant, currentSection]);
+  }, [currentSegment, currentBrand, currentVehicle, currentVariant, currentSection, currentSort]);
 
   const brandsInSegment = useMemo(() => {
     const scoped = currentSegment ? taxonomy.filter((v) => v.segment === currentSegment) : taxonomy;
-    const map = new Map<string, string>();
+    const map = new Map<
+      string,
+      { slug: string; name: string; logo: string | null; modelCount: number; partCount: number }
+    >();
     for (const v of scoped) {
-      if (!map.has(v.brandSlug)) map.set(v.brandSlug, v.brandName);
+      const existing = map.get(v.brandSlug);
+      if (existing) {
+        existing.modelCount += 1;
+        existing.partCount += v.partCount ?? 0;
+        if (!existing.logo && v.brandLogo) existing.logo = v.brandLogo;
+      } else {
+        map.set(v.brandSlug, {
+          slug: v.brandSlug,
+          name: v.brandName,
+          logo: v.brandLogo ?? null,
+          modelCount: 1,
+          partCount: v.partCount ?? 0,
+        });
+      }
     }
-    return Array.from(map.entries())
-      .map(([slug, name]) => ({ slug, name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    return Array.from(map.values()).sort(
+      (a, b) => b.partCount - a.partCount || a.name.localeCompare(b.name)
+    );
   }, [taxonomy, currentSegment]);
 
   const modelsInScope = useMemo(() => {
@@ -307,6 +334,22 @@ export function ProductCatalog({
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [quickView, setQuickView] = useState<Product | null>(null);
   const [showCompare, setShowCompare] = useState(false);
+  const [groupMode, setGroupMode] = useState<ProductGroupMode>("none");
+
+  const handleSortChange = (nextSort: ProductSortKey) => {
+    const params = buildParams({
+      category: currentCategory,
+      search: currentSearch,
+      sort: nextSort === "popular" ? undefined : nextSort,
+    });
+    const qs = params.toString();
+    router.push(qs ? `/products?${qs}` : "/products");
+  };
+
+  const productGroups = useMemo(
+    () => groupProductsBy(products, groupMode),
+    [products, groupMode]
+  );
 
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -608,6 +651,106 @@ export function ProductCatalog({
             </button>
           )}
         </div>
+
+        {/* Visual Company (Brand) Logo Strip */}
+        {brandsInSegment.length > 0 && (
+          <div className="mt-3.5 border-t border-[var(--line)] pt-3">
+            <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+              <span>Companies ({brandsInSegment.length})</span>
+              {currentBrand && (
+                <button
+                  type="button"
+                  onClick={() => handleBrandChange(undefined)}
+                  className="text-[var(--red)] hover:underline"
+                >
+                  All companies
+                </button>
+              )}
+            </div>
+            <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {brandsInSegment.map((b) => {
+                const active = currentBrand === b.slug;
+                return (
+                  <button
+                    key={b.slug}
+                    type="button"
+                    onClick={() => handleBrandChange(active ? undefined : b.slug)}
+                    className={`group flex shrink-0 items-center gap-2 rounded-sm border px-2.5 py-1.5 text-left transition-colors ${
+                      active
+                        ? "border-[var(--red)] bg-[var(--red-soft)] text-mx-black ring-1 ring-[var(--red)]"
+                        : "border-[var(--line)] bg-[#FAFAFB] text-mx-black hover:border-[var(--red)] hover:bg-white"
+                    }`}
+                  >
+                    <BrandLogo name={b.name} logo={b.logo} size="xs" active={active} />
+                    <span className="text-xs font-bold whitespace-nowrap">{b.name}</span>
+                    <span className="text-[10px] font-semibold text-[var(--muted)] tnum">
+                      ({b.partCount || b.modelCount})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Visual Vehicle Models Strip when Segment or Brand is selected */}
+        {(currentSegment || currentBrand) && modelsInScope.length > 0 && (
+          <div className="mt-3 border-t border-[var(--line)] pt-3">
+            <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--muted)]">
+              <span>Vehicle Models ({modelsInScope.length})</span>
+              {currentVehicle && (
+                <button
+                  type="button"
+                  onClick={() => handleVehicleChange(undefined)}
+                  className="text-[var(--red)] hover:underline"
+                >
+                  All models
+                </button>
+              )}
+            </div>
+            <div className="-mx-1 flex gap-2.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {modelsInScope.slice(0, 16).map((m) => {
+                const active = currentVehicle === m.slug;
+                return (
+                  <button
+                    key={m.slug}
+                    type="button"
+                    onClick={() => handleVehicleChange(active ? undefined : m.slug)}
+                    className={`group flex w-36 shrink-0 flex-col overflow-hidden rounded-sm border text-left transition-colors ${
+                      active
+                        ? "border-[var(--red)] bg-[var(--red-soft)] ring-1 ring-[var(--red)]"
+                        : "border-[var(--line)] bg-white hover:border-[var(--red)]"
+                    }`}
+                  >
+                    <div className="relative h-20 w-full overflow-hidden border-b border-[var(--line)] bg-[#F5F5F7]">
+                      <VehicleImage
+                        src={m.heroImage}
+                        alt={`${m.brandName} ${m.name}`}
+                        logId={`strip-${m.slug}`}
+                        sizes="144px"
+                        className="p-1.5 transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <div className="absolute left-1.5 top-1.5">
+                        <BrandLogo name={m.brandName} logo={m.brandLogo} size="xs" active={active} />
+                      </div>
+                    </div>
+                    <div className="p-2">
+                      <div className="truncate text-[10px] font-semibold uppercase text-[var(--muted)]">
+                        {m.brandName}
+                      </div>
+                      <div className="truncate text-xs font-bold text-mx-black group-hover:text-[var(--red)]">
+                        {m.name}
+                      </div>
+                      <div className="mt-0.5 text-[10px] font-semibold text-[var(--red)] tnum">
+                        {m.partCount} {m.partCount === 1 ? "part" : "parts"}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Search — large, prominent, full-width */}
@@ -828,53 +971,113 @@ export function ProductCatalog({
         </div>
 
       {/* Category filter chips */}
-      <div className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:mb-8 md:flex-wrap md:overflow-visible md:px-0 md:pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:mb-6 md:flex-wrap md:overflow-visible md:px-0 md:pb-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             onClick={() => handleCategory(null)}
-            className={`flex-shrink-0 whitespace-nowrap px-4 py-2.5 md:py-2 rounded-full text-xs font-bold transition-colors duration-200 ${
+            className={`flex-shrink-0 whitespace-nowrap px-4 py-2 md:py-1.5 rounded-full text-xs font-bold transition-colors duration-200 ${
               !currentCategory
                 ? "bg-[var(--red)] text-white"
-                : "border border-[var(--line)] text-[var(--muted)] hover:border-[var(--red)]/50 hover:text-[var(--ink)]"
+                : "border border-[var(--line)] bg-white text-[var(--muted)] hover:border-[var(--red)]/50 hover:text-[var(--ink)]"
             }`}
           >
-            All
+            All Categories
           </button>
           {categories.map((cat) => (
             <button
               key={cat.id}
               onClick={() => handleCategory(cat.slug)}
-              className={`flex-shrink-0 whitespace-nowrap px-4 py-2.5 md:py-2 rounded-full text-xs font-bold transition-colors duration-200 ${
+              className={`inline-flex items-center gap-2 flex-shrink-0 whitespace-nowrap px-3.5 py-2 md:py-1.5 rounded-full text-xs font-bold transition-colors duration-200 ${
                 currentCategory === cat.slug
                   ? "bg-[var(--red)] text-white"
-                  : "border border-[var(--line)] text-[var(--muted)] hover:border-[var(--red)]/50 hover:text-[var(--ink)]"
+                  : "border border-[var(--line)] bg-white text-[var(--muted)] hover:border-[var(--red)]/50 hover:text-[var(--ink)]"
               }`}
             >
-              {cat.name}
+              {cat.image && (
+                <Image
+                  src={cat.image}
+                  alt=""
+                  width={18}
+                  height={18}
+                  unoptimized
+                  className="h-4 w-4 rounded-full bg-white object-contain"
+                />
+              )}
+              <span>{cat.name}</span>
             </button>
           ))}
       </div>
 
-      {/* Results count + active search badge */}
-      <div className="flex items-center gap-3 mb-4 md:mb-6 flex-wrap">
-        <span className="text-[var(--text-muted)] text-sm">
-          Showing <span className="text-[var(--text-primary)] font-semibold">{products.length}</span> of{" "}
-          <span className="text-[var(--text-primary)] font-semibold">{totalProducts}</span> products
-          {currentCategory && (
-            <span className="text-red-500"> in &quot;{currentCategory}&quot;</span>
+      {/* Results count + active search + Sort & Group toolbar */}
+      <div className="mb-4 md:mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[var(--text-muted)] text-sm">
+            Showing <span className="text-[var(--text-primary)] font-semibold">{products.length}</span> of{" "}
+            <span className="text-[var(--text-primary)] font-semibold">{totalProducts}</span> products
+            {currentCategory && (
+              <span className="text-red-500"> in &quot;{currentCategory}&quot;</span>
+            )}
+          </span>
+          {currentSearch && (
+            <div className="flex items-center gap-2 glass border border-red-500/30 rounded-full px-3 py-1">
+              <Zap size={10} className="text-red-500" />
+              <span className="text-red-500 text-xs font-semibold">&quot;{currentSearch}&quot;</span>
+              <button
+                onClick={handleClear}
+                className="text-[var(--text-muted)] hover:text-red-400 transition-colors ml-1"
+              >
+                <X size={11} />
+              </button>
+            </div>
           )}
-        </span>
-        {currentSearch && (
-          <div className="flex items-center gap-2 glass border border-red-500/30 rounded-full px-3 py-1">
-            <Zap size={10} className="text-red-500" />
-            <span className="text-red-500 text-xs font-semibold">&quot;{currentSearch}&quot;</span>
-            <button
-              onClick={handleClear}
-              className="text-[var(--text-muted)] hover:text-red-400 transition-colors ml-1"
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--muted)]">
+            <span>Sort:</span>
+            <select
+              aria-label="Sort products"
+              value={currentSort}
+              onChange={(e) => handleSortChange(e.target.value as ProductSortKey)}
+              className="h-8 rounded-sm border border-[var(--line)] bg-white px-2.5 text-xs font-bold text-mx-black focus:border-[var(--red)] focus:outline-none"
             >
-              <X size={11} />
-            </button>
+              {PRODUCT_SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div
+            className="inline-flex items-center overflow-hidden rounded-sm border border-[var(--line)] bg-white"
+            role="group"
+            aria-label="Group products"
+          >
+            <span className="inline-flex items-center gap-1 border-r border-[var(--line)] px-2 py-1 text-[11px] font-semibold text-[var(--muted)]">
+              <Layers size={12} aria-hidden /> Group:
+            </span>
+            {(
+              [
+                { id: "none", label: "Flat" },
+                { id: "brand", label: "Brand" },
+                { id: "category", label: "Category" },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setGroupMode(mode.id)}
+                className={`px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  groupMode === mode.id
+                    ? "bg-mx-black text-white"
+                    : "text-mx-black hover:bg-[#F5F5F7]"
+                }`}
+              >
+                {mode.label}
+              </button>
+            ))}
           </div>
-        )}
+        </div>
       </div>
 
       {/* Product Grid */}
@@ -904,104 +1107,114 @@ export function ProductCatalog({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4">
-          {products.map((product) => {
-            const thumb = productThumb(product);
-            const discountPct = product.mrp && product.mrp > product.price
-              ? Math.round(((product.mrp - product.price) / product.mrp) * 100)
-              : null;
-            const isWishlisted = wishlist.includes(product.id);
-            const isComparing = compareIds.includes(product.id);
-            const outOfStock = product.stockStatus === "OUT_OF_STOCK";
-            const fewLeft = product.stockStatus === "FEW_LEFT";
-            const colors = colorCount(product);
-
-            return (
-              <Link
-                key={product.id}
-                href={detailHref(product.slug)}
-                className="group relative bg-[var(--card)] border border-[var(--line)] hover:border-[var(--red)]/40 overflow-hidden transition-colors duration-200 block"
-              >
-                {/* Image */}
-                <div className="relative aspect-square md:aspect-auto md:h-48 bg-[var(--bg-secondary)] flex items-center justify-center overflow-hidden">
-                  {thumb ? (
-                    <Image
-                      src={thumb}
-                      alt={product.name}
-                      fill
-                      className="object-cover group-hover:scale-110 transition-transform duration-500 ease-out"
-                      sizes="300px"
-                      unoptimized
-                    />
-                  ) : (
-                    <div className="text-6xl text-red-500/20 font-black">◈</div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-black/0 to-black/0 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-
-                  {/* Top-left badges */}
-                  <div className="absolute top-2 left-2 md:top-3 md:left-3 flex flex-col gap-1 md:gap-1.5 items-start max-w-[calc(100%-3rem)]">
-                    <span className="bg-[var(--red)] text-white text-12 font-bold uppercase px-2 md:px-2.5 py-0.5 md:py-1 rounded-full max-w-full truncate">
-                      {product.category.name}
-                    </span>
-                    {discountPct && discountPct > 0 && (
-                      <span className="bg-[var(--sig-ok-fg)] text-white text-12 font-bold uppercase px-2.5 py-1 rounded-full">
-                        {discountPct}% OFF
-                      </span>
-                    )}
-                    {outOfStock && (
-                      <span className="bg-[rgb(var(--carbon-950))] text-white/80 text-12 font-bold uppercase px-2.5 py-1 rounded-full">
-                        Out of Stock
-                      </span>
-                    )}
-                    {fewLeft && (
-                      <span className="bg-[var(--sig-warn-fg)] text-white text-12 font-bold uppercase px-2.5 py-1 rounded-full">
-                        Few Left
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Top-right quick actions */}
-                  <div className="absolute top-2 right-2 md:top-3 md:right-3 flex flex-col gap-2 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:translate-x-2 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-hover:translate-x-0 transition-all duration-300">
-                    <button
-                      onClick={(e) => handleToggleWishlist(e, product.id)}
-                      aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
-                      className={`w-9 h-9 md:w-8 md:h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
-                        isWishlisted
-                          ? "bg-[var(--red)] border-[var(--red)] text-white"
-                          : "bg-black/40 border-white/20 text-white hover:bg-[var(--red)] hover:border-[var(--red)]"
-                      }`}
-                    >
-                      <Heart size={13} className={isWishlisted ? "fill-current" : ""} />
-                    </button>
-                    <button
-                      onClick={(e) => handleQuickView(e, product)}
-                      aria-label="Quick view"
-                      className="w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md border bg-black/40 border-white/20 text-white hover:bg-[var(--red)] hover:border-[var(--red)] transition-colors [@media(hover:none)]:hidden"
-                    >
-                      <Eye size={13} />
-                    </button>
-                    <button
-                      onClick={(e) => handleToggleCompare(e, product.id)}
-                      aria-label={isComparing ? "Remove from compare" : "Add to compare"}
-                      className={`w-9 h-9 md:w-8 md:h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
-                        isComparing
-                          ? "bg-[var(--red)] border-[var(--red)] text-white"
-                          : "bg-black/40 border-white/20 text-white hover:bg-[var(--red)] hover:border-[var(--red)]"
-                      }`}
-                    >
-                      {isComparing ? <Check size={13} /> : <Scale size={13} />}
-                    </button>
-                  </div>
+        <div className="space-y-8">
+          {productGroups.map((group) => (
+            <div key={group.key}>
+              {group.label && (
+                <div className="mb-3 flex items-center justify-between border-b border-[var(--line)] pb-2">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-mx-black">
+                    {group.label}
+                  </h2>
+                  <span className="text-xs font-semibold text-[var(--muted)] tnum">
+                    {group.items.length} {group.items.length === 1 ? "part" : "parts"}
+                  </span>
                 </div>
+              )}
+              <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4">
+                {group.items.map((product) => {
+                  const thumb = productThumb(product);
+                  const discountPct = product.mrp && product.mrp > product.price
+                    ? Math.round(((product.mrp - product.price) / product.mrp) * 100)
+                    : null;
+                  const isWishlisted = wishlist.includes(product.id);
+                  const isComparing = compareIds.includes(product.id);
+                  const outOfStock = product.stockStatus === "OUT_OF_STOCK";
+                  const fewLeft = product.stockStatus === "FEW_LEFT";
+                  const colors = colorCount(product);
 
-                {/* Content */}
-                <div className="p-3 md:p-4">
-                  <div className="text-[var(--text-muted)] text-12 mb-1 font-mono opacity-70 truncate">
-                    {currentSearch ? highlight(product.partNumber, currentSearch) : product.partNumber}
-                  </div>
-                  <h3 className="text-[var(--text-primary)] font-bold text-sm mb-2 line-clamp-2 group-hover:text-red-600 transition-colors">
-                    {currentSearch ? highlight(product.name, currentSearch) : product.name}
-                  </h3>
+                  return (
+                    <Link
+                      key={product.id}
+                      href={detailHref(product.slug)}
+                      className="group relative bg-[var(--card)] border border-[var(--line)] hover:border-[var(--red)]/40 overflow-hidden transition-colors duration-200 block"
+                    >
+                      {/* Image */}
+                      <div className="relative border-b border-[var(--line)] bg-[#F5F5F7]">
+                        <PartThumbnail
+                          src={thumb}
+                          alt={product.name}
+                          className="h-44 sm:h-48 rounded-none"
+                        />
+
+                        {/* Top-left badges */}
+                        <div className="absolute top-2 left-2 md:top-3 md:left-3 flex flex-col gap-1 md:gap-1.5 items-start max-w-[calc(100%-3rem)]">
+                          <span className="bg-[var(--red)] text-white text-12 font-bold uppercase px-2 md:px-2.5 py-0.5 md:py-1 rounded-full max-w-full truncate">
+                            {product.category.name}
+                          </span>
+                          {discountPct && discountPct > 0 && (
+                            <span className="bg-[var(--sig-ok-fg)] text-white text-12 font-bold uppercase px-2.5 py-1 rounded-full">
+                              {discountPct}% OFF
+                            </span>
+                          )}
+                          {outOfStock && (
+                            <span className="bg-[rgb(var(--carbon-950))] text-white/80 text-12 font-bold uppercase px-2.5 py-1 rounded-full">
+                              Out of Stock
+                            </span>
+                          )}
+                          {fewLeft && (
+                            <span className="bg-[var(--sig-warn-fg)] text-white text-12 font-bold uppercase px-2.5 py-1 rounded-full">
+                              Few Left
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Top-right quick actions */}
+                        <div className="absolute top-2 right-2 md:top-3 md:right-3 flex flex-col gap-2 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:translate-x-2 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-hover:translate-x-0 transition-all duration-300">
+                          <button
+                            onClick={(e) => handleToggleWishlist(e, product.id)}
+                            aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+                            className={`w-9 h-9 md:w-8 md:h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
+                              isWishlisted
+                                ? "bg-[var(--red)] border-[var(--red)] text-white"
+                                : "bg-black/40 border-white/20 text-white hover:bg-[var(--red)] hover:border-[var(--red)]"
+                            }`}
+                          >
+                            <Heart size={13} className={isWishlisted ? "fill-current" : ""} />
+                          </button>
+                          <button
+                            onClick={(e) => handleQuickView(e, product)}
+                            aria-label="Quick view"
+                            className="w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md border bg-black/40 border-white/20 text-white hover:bg-[var(--red)] hover:border-[var(--red)] transition-colors [@media(hover:none)]:hidden"
+                          >
+                            <Eye size={13} />
+                          </button>
+                          <button
+                            onClick={(e) => handleToggleCompare(e, product.id)}
+                            aria-label={isComparing ? "Remove from compare" : "Add to compare"}
+                            className={`w-9 h-9 md:w-8 md:h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
+                              isComparing
+                                ? "bg-[var(--red)] border-[var(--red)] text-white"
+                                : "bg-black/40 border-white/20 text-white hover:bg-[var(--red)] hover:border-[var(--red)]"
+                            }`}
+                          >
+                            {isComparing ? <Check size={13} /> : <Scale size={13} />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Content */}
+                      <div className="p-3 md:p-4">
+                        <div className="mb-1 flex items-center justify-between gap-2 text-12">
+                          <span className="font-bold uppercase tracking-wide text-[var(--red)] truncate">
+                            {product.brand || "MOTOXPLUS"}
+                          </span>
+                          <span className="text-[var(--text-muted)] font-mono opacity-75 truncate">
+                            {currentSearch ? highlight(product.partNumber, currentSearch) : product.partNumber}
+                          </span>
+                        </div>
+                        <h3 className="text-[var(--text-primary)] font-bold text-sm mb-2 line-clamp-2 group-hover:text-red-600 transition-colors">
+                          {currentSearch ? highlight(product.name, currentSearch) : product.name}
+                        </h3>
                   {product.description && (
                     <div className="hidden md:block mb-2">
                       <p className="text-[var(--text-muted)] text-xs leading-relaxed line-clamp-2">
@@ -1085,8 +1298,11 @@ export function ProductCatalog({
                   </div>
                 </div>
               </Link>
-            );
-          })}
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
 

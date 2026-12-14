@@ -3,14 +3,25 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, Package, Search, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, Layers, Package, Search, X } from "lucide-react";
 import {
   STOREFRONT_SEGMENTS,
-  type StorefrontSegmentKey,
   type StorefrontSegmentMeta,
 } from "@/lib/catalog/storefront-segments";
 import type { SegmentBrandSummary } from "@/lib/catalog/queries";
+import {
+  PRODUCT_SORT_OPTIONS,
+  type ProductSortKey,
+} from "@/lib/catalog/product-sorting";
 import { SegmentIcon } from "@/components/catalog/segment-icon";
+import {
+  BrandLogo,
+  PartThumbnail,
+  groupProductsBy,
+  resolveProductThumb,
+  type ProductGroupMode,
+} from "@/components/catalog/visual-cards";
 import { VehicleImage } from "@/components/vehicles/vehicle-image";
 import { getExGstFromInclusive } from "@/lib/pricing/compute";
 import { cn } from "@/lib/utils";
@@ -24,14 +35,23 @@ export interface SegmentExplorerVehicle {
   yearTo: number | null;
   heroImage: string | null;
   powertrain: string;
+  partCount?: number;
   manufacturer: { name: string; slug: string; logo: string | null };
   segment?: { slug: string; label: string };
+}
+
+export interface SegmentExplorerCategory {
+  id: string;
+  name: string;
+  slug: string;
+  image: string | null;
 }
 
 export interface SegmentExplorerProduct {
   id: string;
   slug: string;
   name: string;
+  brand?: string | null;
   partNumber: string;
   price: number;
   mrp?: number | null;
@@ -40,6 +60,7 @@ export interface SegmentExplorerProduct {
   stockStatus: "IN_STOCK" | "FEW_LEFT" | "OUT_OF_STOCK";
   images: string[];
   productImages?: { imageUrl: string; isPrimary: boolean }[];
+  variants?: { imageUrl?: string | null; images?: { imageUrl?: string | null }[] }[];
   category: { name: string; slug: string };
 }
 
@@ -54,6 +75,9 @@ interface Props {
     categorySlug: string;
     manufacturerName: string;
   } | null;
+  categories?: SegmentExplorerCategory[];
+  currentCategory?: string | null;
+  currentSort?: ProductSortKey;
   products: SegmentExplorerProduct[];
   totalProducts: number;
   currentPage: number;
@@ -62,20 +86,21 @@ interface Props {
   basePath?: string;
 }
 
-function productThumb(p: SegmentExplorerProduct): string | undefined {
-  if (p.productImages && p.productImages.length > 0) {
-    return (p.productImages.find((i) => i.isPrimary) ?? p.productImages[0]).imageUrl;
-  }
-  return p.images[0];
-}
-
 function buildSegmentHref(
   basePath: string,
-  params: { brand?: string | null; vehicle?: string | null; page?: number | null }
+  params: {
+    brand?: string | null;
+    vehicle?: string | null;
+    category?: string | null;
+    sort?: ProductSortKey | null;
+    page?: number | null;
+  }
 ): string {
   const sp = new URLSearchParams();
   if (params.brand) sp.set("brand", params.brand);
   if (params.vehicle) sp.set("vehicle", params.vehicle);
+  if (params.category) sp.set("category", params.category);
+  if (params.sort && params.sort !== "popular") sp.set("sort", params.sort);
   if (params.page && params.page > 1) sp.set("page", String(params.page));
   const qs = sp.toString();
   return qs ? `${basePath}?${qs}` : basePath;
@@ -87,6 +112,9 @@ export function SegmentExplorer({
   vehicles,
   selectedBrand,
   selectedVehicle,
+  categories = [],
+  currentCategory = null,
+  currentSort = "popular",
   products,
   totalProducts,
   currentPage,
@@ -94,7 +122,9 @@ export function SegmentExplorer({
   isCustomer,
   basePath = `/vehicles/${activeSegment.key}`,
 }: Props) {
+  const router = useRouter();
   const [modelQuery, setModelQuery] = useState("");
+  const [groupMode, setGroupMode] = useState<ProductGroupMode>("none");
   const totalPages = Math.max(1, Math.ceil(totalProducts / pageSize));
 
   const visibleVehicles = useMemo(() => {
@@ -110,8 +140,88 @@ export function SegmentExplorer({
     sp.set("segment", activeSegment.key);
     if (selectedBrand) sp.set("brand", selectedBrand.slug);
     if (selectedVehicle) sp.set("vehicle", selectedVehicle.slug);
+    if (currentCategory) sp.set("category", currentCategory);
+    if (currentSort !== "popular") sp.set("sort", currentSort);
     return `/products?${sp.toString()}`;
-  }, [activeSegment.key, selectedBrand, selectedVehicle]);
+  }, [activeSegment.key, selectedBrand, selectedVehicle, currentCategory, currentSort]);
+
+  const productGroups = useMemo(
+    () => groupProductsBy(products, groupMode),
+    [products, groupMode]
+  );
+
+  const renderProductCard = (product: SegmentExplorerProduct) => {
+    const thumb = resolveProductThumb(product);
+    const detailQuery = new URLSearchParams();
+    detailQuery.set("segment", activeSegment.key);
+    if (selectedBrand) detailQuery.set("brand", selectedBrand.slug);
+    if (selectedVehicle) detailQuery.set("vehicle", selectedVehicle.slug);
+
+    return (
+      <Link
+        key={product.id}
+        href={`/products/${product.slug}?${detailQuery.toString()}`}
+        className="group flex flex-col overflow-hidden rounded-sm border border-[var(--line)] bg-white transition-colors hover:border-[var(--red)]"
+      >
+        <div className="relative border-b border-[var(--line)] bg-[#F5F5F7]">
+          <PartThumbnail
+            src={thumb}
+            alt={product.name}
+            className="h-44 sm:h-48 rounded-none"
+          />
+          <span className="absolute left-2 top-2 rounded-full bg-mx-black/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+            {product.category.name}
+          </span>
+        </div>
+
+        <div className="flex flex-1 flex-col p-3.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-bold uppercase tracking-wide text-[var(--red)] truncate">
+              {product.brand || "MOTOXPLUS"}
+            </span>
+            <span className="font-mono text-[var(--muted)] truncate">
+              {product.partNumber}
+            </span>
+          </div>
+          <h3 className="mt-1 line-clamp-2 text-sm font-bold text-mx-black group-hover:text-[var(--red)] transition-colors">
+            {product.name}
+          </h3>
+          <div className="mt-auto border-t border-[var(--line)] pt-2.5 flex items-baseline justify-between gap-2">
+            {isCustomer ? (
+              product.mrp ? (
+                <div>
+                  <div className="text-base font-bold text-[var(--red)] tnum">
+                    ₹{getExGstFromInclusive(product.mrp, product.gstRate).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                  </div>
+                  <div className="text-[11px] text-[var(--muted)]">
+                    MRP ₹{product.mrp.toLocaleString("en-IN")} incl. GST
+                  </div>
+                </div>
+              ) : (
+                <span className="text-xs font-semibold text-[var(--muted)]">Retail unavailable</span>
+              )
+            ) : (
+              <div>
+                <div className="text-base font-bold text-[var(--red)] tnum">
+                  ₹{Number(product.price).toLocaleString("en-IN")}
+                </div>
+                {product.mrp && product.mrp > product.price && (
+                  <div className="text-[11px] text-[var(--muted)] line-through">
+                    MRP ₹{Number(product.mrp).toLocaleString("en-IN")}
+                  </div>
+                )}
+              </div>
+            )}
+            {!isCustomer && (
+              <span className="rounded-full border border-[var(--line)] px-2 py-0.5 text-[10px] font-bold text-[var(--muted)]">
+                MOQ {product.moq}
+              </span>
+            )}
+          </div>
+        </div>
+      </Link>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-[var(--paper)]">
@@ -251,33 +361,27 @@ export function SegmentExplorer({
                 return (
                   <Link
                     key={brand.slug}
-                    href={buildSegmentHref(basePath, { brand: brand.slug })}
+                    href={buildSegmentHref(basePath, {
+                      brand: brand.slug,
+                      category: currentCategory,
+                      sort: currentSort,
+                    })}
                     className={cn(
-                      "flex flex-col justify-between rounded-sm border p-3.5 transition-colors",
+                      "group flex items-center gap-3 rounded-sm border p-3 transition-colors",
                       active
                         ? "border-[var(--red)] bg-[var(--red-soft)] text-mx-black ring-1 ring-[var(--red)]"
                         : "border-[var(--line)] bg-white text-mx-black hover:border-[var(--red)]"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      {brand.logo ? (
-                        <Image
-                          src={brand.logo}
-                          alt={brand.name}
-                          width={52}
-                          height={20}
-                          unoptimized
-                          className="h-5 w-auto object-contain"
-                        />
-                      ) : (
-                        <span className="text-sm font-bold truncate">{brand.name}</span>
-                      )}
-                      {active && <Check size={14} className="shrink-0 text-[var(--red)]" aria-hidden />}
-                    </div>
-                    <div className="mt-2">
-                      {brand.logo && <div className="text-xs font-bold truncate">{brand.name}</div>}
-                      <div className="text-[11px] text-[var(--muted)] tnum">
-                        {brand.vehicleCount} {brand.vehicleCount === 1 ? "model" : "models"}
+                    <BrandLogo name={brand.name} logo={brand.logo} size="sm" active={active} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-xs font-bold">{brand.name}</span>
+                        {active && <Check size={13} className="shrink-0 text-[var(--red)]" aria-hidden />}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--muted)] tnum">
+                        {brand.vehicleCount} {brand.vehicleCount === 1 ? "model" : "models"} · {brand.partCount}{" "}
+                        {brand.partCount === 1 ? "part" : "parts"}
                       </div>
                     </div>
                   </Link>
@@ -327,6 +431,8 @@ export function SegmentExplorer({
                   const filterHref = `${buildSegmentHref(basePath, {
                     brand: selectedBrand?.slug ?? v.manufacturer.slug,
                     vehicle: isSelected ? null : v.slug,
+                    category: currentCategory,
+                    sort: currentSort,
                   })}#parts`;
                   const years =
                     v.yearFrom && v.yearTo
@@ -354,6 +460,13 @@ export function SegmentExplorer({
                             sizes="(max-width: 768px) 100vw, 25vw"
                             className="p-3 transition-transform duration-300 group-hover:scale-[1.03]"
                           />
+                          <div className="absolute left-2.5 top-2.5">
+                            <BrandLogo
+                              name={v.manufacturer.name}
+                              logo={v.manufacturer.logo}
+                              size="xs"
+                            />
+                          </div>
                           {isSelected && (
                             <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-[var(--red)] px-2.5 py-0.5 text-[10px] font-bold uppercase text-white">
                               <Check size={10} aria-hidden /> Selected
@@ -373,6 +486,11 @@ export function SegmentExplorer({
                               <span>{v.engineCc}cc</span>
                             ) : null}
                             {years && <span>{years}</span>}
+                            {typeof v.partCount === "number" && (
+                              <span className="ml-auto font-semibold text-[var(--red)] tnum">
+                                {v.partCount} {v.partCount === 1 ? "part" : "parts"}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </Link>
@@ -415,7 +533,63 @@ export function SegmentExplorer({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--muted)]">
+                <span>Sort:</span>
+                <select
+                  aria-label="Sort spare parts"
+                  value={currentSort}
+                  onChange={(e) => {
+                    const nextSort = e.target.value as ProductSortKey;
+                    const href = buildSegmentHref(basePath, {
+                      brand: selectedBrand?.slug,
+                      vehicle: selectedVehicle?.slug,
+                      category: currentCategory,
+                      sort: nextSort,
+                    });
+                    router.push(`${href}#parts`);
+                  }}
+                  className="h-8 rounded-sm border border-[var(--line)] bg-white px-2.5 text-xs font-bold text-mx-black focus:border-[var(--red)] focus:outline-none"
+                >
+                  {PRODUCT_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div
+                className="inline-flex items-center overflow-hidden rounded-sm border border-[var(--line)] bg-white"
+                role="group"
+                aria-label="Group spare parts"
+              >
+                <span className="inline-flex items-center gap-1 border-r border-[var(--line)] px-2 py-1 text-[11px] font-semibold text-[var(--muted)]">
+                  <Layers size={12} aria-hidden /> Group:
+                </span>
+                {(
+                  [
+                    { id: "none", label: "Flat" },
+                    { id: "brand", label: "Brand" },
+                    { id: "category", label: "Category" },
+                  ] as const
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setGroupMode(mode.id)}
+                    className={cn(
+                      "px-2.5 py-1 text-[11px] font-bold transition-colors",
+                      groupMode === mode.id
+                        ? "bg-mx-black text-white"
+                        : "text-mx-black hover:bg-[#F5F5F7]"
+                    )}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+
               {selectedVehicle && (
                 <Link
                   href={`/vehicles/${selectedVehicle.categorySlug}/${selectedVehicle.slug}`}
@@ -433,6 +607,59 @@ export function SegmentExplorer({
             </div>
           </div>
 
+          {categories.length > 0 && (
+            <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <Link
+                href={`${buildSegmentHref(basePath, {
+                  brand: selectedBrand?.slug,
+                  vehicle: selectedVehicle?.slug,
+                  category: null,
+                  sort: currentSort,
+                })}#parts`}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors",
+                  !currentCategory
+                    ? "border-mx-black bg-mx-black text-white"
+                    : "border-[var(--line)] bg-white text-mx-black hover:border-[var(--red)]"
+                )}
+              >
+                All Categories
+              </Link>
+              {categories.map((cat) => {
+                const active = currentCategory === cat.slug;
+                return (
+                  <Link
+                    key={cat.id}
+                    href={`${buildSegmentHref(basePath, {
+                      brand: selectedBrand?.slug,
+                      vehicle: selectedVehicle?.slug,
+                      category: active ? null : cat.slug,
+                      sort: currentSort,
+                    })}#parts`}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors",
+                      active
+                        ? "border-[var(--red)] bg-[var(--red)] text-white"
+                        : "border-[var(--line)] bg-white text-mx-black hover:border-[var(--red)]"
+                    )}
+                  >
+                    {cat.image && (
+                      <Image
+                        src={cat.image}
+                        alt=""
+                        width={18}
+                        height={18}
+                        unoptimized
+                        className="h-4 w-4 rounded-full object-contain bg-white"
+                      />
+                    )}
+                    <span>{cat.name}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+
           {products.length === 0 ? (
             <div className="mt-6 flex flex-col items-center justify-center rounded-sm border border-[var(--line)] bg-white px-6 py-14 text-center">
               <Package size={28} aria-hidden className="text-[var(--muted)]" />
@@ -441,7 +668,7 @@ export function SegmentExplorer({
                 Try clearing the model/company filter or contact our sourcing desk for specific {activeSegment.label.toLowerCase()} parts.
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-3">
-                {(selectedBrand || selectedVehicle) && (
+                {(selectedBrand || selectedVehicle || currentCategory) && (
                   <Link
                     href={basePath}
                     className="rounded-sm border border-mx-black px-4 py-2 text-xs font-bold text-mx-black hover:bg-mx-black hover:text-white transition-colors"
@@ -459,83 +686,24 @@ export function SegmentExplorer({
             </div>
           ) : (
             <>
-              <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4 md:gap-4">
-                {products.map((product) => {
-                  const thumb = productThumb(product);
-                  const detailQuery = new URLSearchParams();
-                  detailQuery.set("segment", activeSegment.key);
-                  if (selectedBrand) detailQuery.set("brand", selectedBrand.slug);
-                  if (selectedVehicle) detailQuery.set("vehicle", selectedVehicle.slug);
-
-                  return (
-                    <Link
-                      key={product.id}
-                      href={`/products/${product.slug}?${detailQuery.toString()}`}
-                      className="group flex flex-col overflow-hidden rounded-sm border border-[var(--line)] bg-white transition-colors hover:border-[var(--red)]"
-                    >
-                      <div className="relative aspect-square overflow-hidden border-b border-[var(--line)] bg-[#F5F5F7]">
-                        {thumb ? (
-                          <Image
-                            src={thumb}
-                            alt={product.name}
-                            fill
-                            unoptimized
-                            sizes="(max-width: 768px) 50vw, 25vw"
-                            className="object-cover transition-transform duration-300 group-hover:scale-105"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-4xl font-black text-mx-black/15">
-                            ◈
-                          </div>
-                        )}
-                        <span className="absolute left-2 top-2 rounded-full bg-[var(--red)] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                          {product.category.name}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-1 flex-col p-3.5">
-                        <span className="font-mono text-[11px] text-[var(--muted)] truncate">
-                          {product.partNumber}
-                        </span>
-                        <h3 className="mt-1 line-clamp-2 text-sm font-bold text-mx-black group-hover:text-[var(--red)] transition-colors">
-                          {product.name}
+              <div className="mt-5 space-y-8">
+                {productGroups.map((group) => (
+                  <div key={group.key}>
+                    {group.label && (
+                      <div className="mb-3 flex items-center justify-between border-b border-[var(--line)] pb-2">
+                        <h3 className="text-sm font-bold uppercase tracking-wider text-mx-black">
+                          {group.label}
                         </h3>
-                        <div className="mt-auto border-t border-[var(--line)] pt-2.5 flex items-baseline justify-between gap-2">
-                          {isCustomer ? (
-                            product.mrp ? (
-                              <div>
-                                <div className="text-base font-bold text-[var(--red)] tnum">
-                                  ₹{getExGstFromInclusive(product.mrp, product.gstRate).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                                </div>
-                                <div className="text-[11px] text-[var(--muted)]">
-                                  MRP ₹{product.mrp.toLocaleString("en-IN")} incl. GST
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-xs font-semibold text-[var(--muted)]">Retail unavailable</span>
-                            )
-                          ) : (
-                            <div>
-                              <div className="text-base font-bold text-[var(--red)] tnum">
-                                ₹{Number(product.price).toLocaleString("en-IN")}
-                              </div>
-                              {product.mrp && product.mrp > product.price && (
-                                <div className="text-[11px] text-[var(--muted)] line-through">
-                                  MRP ₹{Number(product.mrp).toLocaleString("en-IN")}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                          {!isCustomer && (
-                            <span className="rounded-full border border-[var(--line)] px-2 py-0.5 text-[10px] font-bold text-[var(--muted)]">
-                              MOQ {product.moq}
-                            </span>
-                          )}
-                        </div>
+                        <span className="text-xs font-semibold text-[var(--muted)] tnum">
+                          {group.items.length} {group.items.length === 1 ? "part" : "parts"}
+                        </span>
                       </div>
-                    </Link>
-                  );
-                })}
+                    )}
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-4 md:gap-4">
+                      {group.items.map(renderProductCard)}
+                    </div>
+                  </div>
+                ))}
               </div>
 
               {totalPages > 1 && (
@@ -545,6 +713,8 @@ export function SegmentExplorer({
                       href={`${buildSegmentHref(basePath, {
                         brand: selectedBrand?.slug,
                         vehicle: selectedVehicle?.slug,
+                        category: currentCategory,
+                        sort: currentSort,
                         page: currentPage - 1,
                       })}#parts`}
                       className="flex h-9 w-9 items-center justify-center rounded-sm border border-[var(--line)] bg-white text-mx-black hover:border-[var(--red)]"
@@ -561,6 +731,8 @@ export function SegmentExplorer({
                       href={`${buildSegmentHref(basePath, {
                         brand: selectedBrand?.slug,
                         vehicle: selectedVehicle?.slug,
+                        category: currentCategory,
+                        sort: currentSort,
                         page: currentPage + 1,
                       })}#parts`}
                       className="flex h-9 w-9 items-center justify-center rounded-sm border border-[var(--line)] bg-white text-mx-black hover:border-[var(--red)]"

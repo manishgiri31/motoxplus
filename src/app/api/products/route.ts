@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { buildSearchWhere } from "@/lib/product-search";
 import { resolveCatalogVehicleProductFilter } from "@/lib/catalog/segment-filter";
+import { buildProductOrderBy, parseProductSort } from "@/lib/catalog/product-sorting";
 import { uniqueProductSlug } from "@/lib/slug";
 import { Prisma } from "@prisma/client";
 import { canReadProductCatalogForRole } from "@/lib/pricing/public-visibility";
@@ -67,6 +68,7 @@ export async function GET(req: NextRequest) {
   const sectionSlug = searchParams.get("section");
   const page = parsePageParam(searchParams.get("page"));
   const pageSize = parsePageSizeParam(searchParams.get("pageSize"), 12);
+  const sort = parseProductSort(searchParams.get("sort"));
   const adminAllParam = searchParams.get("adminAll") === "1";
   // Role comes from the NextAuth session OR a mobile Bearer token — both
   // the dealer (B2B) and customer (B2C) mobile apps read the catalog here.
@@ -104,16 +106,19 @@ export async function GET(req: NextRequest) {
         variants: {
           ...(adminAll ? {} : { where: { isActive: true } }),
           orderBy: { sortOrder: "asc" },
+          include: {
+            images: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }], take: 1 },
+          },
         },
       },
       skip: (page - 1) * pageSize,
       take: pageSize,
-      orderBy: [{ stockStatus: "asc" }, { createdAt: "desc" }],
+      orderBy: buildProductOrderBy(sort),
     }),
     prisma.product.count({ where }),
   ]);
 
-  return NextResponse.json({ products, total, page, pageSize });
+  return NextResponse.json({ products, total, page, pageSize, sort });
 }
 
 export async function POST(req: NextRequest) {

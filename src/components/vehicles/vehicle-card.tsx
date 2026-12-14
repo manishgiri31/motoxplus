@@ -11,6 +11,7 @@ export interface VehicleCardData {
   heroImage: string | null;
   manufacturer: { name: string; logo: string | null };
   powertrain?: string;
+  partCount?: number;
   /** Set when one grid mixes segments (/vehicles/electric): the vehicle's own segment slug and label. */
   segment?: { slug: string; label: string };
 }
@@ -54,6 +55,11 @@ export function VehicleCard({ vehicle, categorySlug }: { vehicle: VehicleCardDat
           {vehicle.segment && <span>{vehicle.segment.label}</span>}
           {vehicle.powertrain === "ELECTRIC" ? <span>Electric</span> : vehicle.engineCc ? <span>{vehicle.engineCc}cc</span> : null}
           {years && <span>{years}</span>}
+          {typeof vehicle.partCount === "number" && (
+            <span className="ml-auto font-semibold text-mx-black">
+              {vehicle.partCount} {vehicle.partCount === 1 ? "part" : "parts"}
+            </span>
+          )}
         </div>
       </div>
     </Link>
