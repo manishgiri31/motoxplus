@@ -615,7 +615,7 @@ async function fetchHomepageSegmentShowcase(): Promise<HomepageSegmentData[]> {
 
 export const getHomepageSegmentShowcase = unstable_cache(
   fetchHomepageSegmentShowcase,
-  ["homepage-segment-showcase-v3"],
+  ["homepage-segment-showcase-v4"],
   { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products", "categories"] }
 );
 
@@ -773,6 +773,6 @@ async function fetchSegmentExplorerData(params: SegmentExplorerParams) {
 
 export const getSegmentExplorerData = unstable_cache(
   fetchSegmentExplorerData,
-  ["segment-explorer-v3"],
+  ["segment-explorer-v4"],
   { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products", "categories"] }
 );

@@ -62,8 +62,8 @@ const db = vi.hoisted(() => ({
     { id: "p_4w", isActive: true, compatibility: [] as string[] },
     { id: "p_cv", isActive: true, compatibility: [] as string[] },
     { id: "p_ev", isActive: true, compatibility: [] as string[] },
-    // Legacy string-only product for Hero Splendor (no matrix rows)
-    { id: "p_2w_legacy", isActive: true, compatibility: ["Hero Splendor"] },
+    // Unmapped product with no ProductCompatibility rows — must not trigger slow ILIKE scans
+    { id: "p_unmapped", isActive: true, compatibility: ["Hero Splendor"] },
   ],
 }));
 
@@ -153,7 +153,28 @@ vi.mock("@/lib/vehicle/compatibility", () => ({
   }),
 }));
 
+const { buildVehicleCompatibilityWhere } = await import("@/lib/product-search");
 const { resolveCatalogVehicleProductFilter } = await import("./segment-filter");
+
+function resolveMatchingProductIds(where: Record<string, unknown>): string[] {
+  if (where.id && typeof where.id === "object") {
+    return (where.id as { in?: string[] }).in ?? [];
+  }
+  const branches = (where.OR as Array<Record<string, unknown>> | undefined) ?? [where];
+  const matchedIds = new Set<string>();
+  for (const branch of branches) {
+    const some = (branch.compatibilities as { some?: { vehicleId?: { in?: string[] } } } | undefined)?.some;
+    const vehicleIds = some?.vehicleId?.in ?? [];
+    if (vehicleIds.length > 0) {
+      for (const compat of db.compatibilities) {
+        if (compat.isActive && compat.confidence !== "INCOMPATIBLE" && vehicleIds.includes(compat.vehicleId)) {
+          matchedIds.add(compat.productId);
+        }
+      }
+    }
+  }
+  return Array.from(matchedIds);
+}
 
 describe("resolveCatalogVehicleProductFilter — strict 4-segment isolation", () => {
   beforeEach(() => {
@@ -161,19 +182,19 @@ describe("resolveCatalogVehicleProductFilter — strict 4-segment isolation", ()
   });
 
   const cases: Array<{ segment: StorefrontSegmentKey; expectedIds: string[]; wrongBrand: string }> = [
-    { segment: "two-wheeler", expectedIds: ["p_2w", "p_2w_legacy"], wrongBrand: "tata" },
+    { segment: "two-wheeler", expectedIds: ["p_2w"], wrongBrand: "tata" },
     { segment: "four-wheeler", expectedIds: ["p_4w"], wrongBrand: "hero" },
     { segment: "commercial", expectedIds: ["p_cv"], wrongBrand: "ather" },
     { segment: "e-vehicle", expectedIds: ["p_ev"], wrongBrand: "hero" },
   ];
 
   it.each(cases)(
-    "isolates products strictly for segment=$segment and rejects brands from other segments",
+    "isolates products strictly for segment=$segment via indexed ProductCompatibility and rejects brands from other segments",
     async ({ segment, expectedIds, wrongBrand }) => {
       const segResult = await resolveCatalogVehicleProductFilter({ segment });
-      const ids = (segResult.where as { id?: { in: string[] }; OR?: Array<{ id?: { in: string[] } }> });
-      const resolvedIds = ids.id?.in ?? ids.OR?.[0]?.id?.in ?? [];
+      const resolvedIds = resolveMatchingProductIds(segResult.where as Record<string, unknown>);
       expect(resolvedIds.sort()).toEqual([...expectedIds].sort());
+      expect(buildVehicleCompatibilityWhere).not.toHaveBeenCalled();
 
       // Cross-segment brand must yield 0 products
       const crossBrand = await resolveCatalogVehicleProductFilter({ segment, brand: wrongBrand });

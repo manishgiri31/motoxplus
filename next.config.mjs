@@ -172,6 +172,9 @@ const nextConfig = {
   serverExternalPackages: ["@prisma/client", "bcryptjs", "sharp", "ioredis"],
 
   experimental: {
+    // Limit Next.js static generation to a single worker so build workers do not
+    // exhaust PostgreSQL connection pools or VPS RAM on large catalogs.
+    cpus: 1,
     // Optimize package imports (tree-shake icon libs, etc.) — extended to cover every
     // Radix primitive now actually adopted in src/components/ui/ (previously only
     // react-dialog was listed, despite the others being installed dependencies).

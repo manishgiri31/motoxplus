@@ -18,6 +18,8 @@ import { parsePageParam } from "@/lib/query-limits";
 import { buildMetadata } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
+export const dynamic = "force-dynamic";
+
 interface CategoryPageProps {
   params: Promise<{ category: string }>;
   searchParams: Promise<{

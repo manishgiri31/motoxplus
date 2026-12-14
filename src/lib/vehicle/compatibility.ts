@@ -111,9 +111,10 @@ async function resolveCompatibleProductIds(
     }
   }
 
-  // Legacy free-text fallback has no section granularity, so only apply it
-  // when the caller isn't filtering by section.
-  if (!filter.sectionId) {
+  // Legacy free-text fallback has no section granularity and runs a full-table ILIKE
+  // scan across Product. Only fall back to it when the vehicle has zero indexed
+  // ProductCompatibility matrix rows.
+  if (!filter.sectionId && byProduct.size === 0) {
     const vehicle = await prisma.vehicle.findUnique({
       where: { id: filter.vehicleId },
       select: { name: true, searchAliases: true },
@@ -151,7 +152,7 @@ export const getCompatibleProductIds = unstable_cache(
     const byProduct = await resolveCompatibleProductIds(filter);
     return Array.from(byProduct.keys());
   },
-  ["compatibility-product-ids-v1"],
+  ["compatibility-product-ids-v2"],
   { revalidate: COMPATIBILITY_REVALIDATE, tags: ["products", "vehicles"] }
 );
 
@@ -188,7 +189,7 @@ export const getCompatibleProducts = unstable_cache(
 
     return products.map((p) => ({ ...p, fitment: byProduct.get(p.id)! }));
   },
-  ["compatibility-products-v2"],
+  ["compatibility-products-v3"],
   { revalidate: COMPATIBILITY_REVALIDATE, tags: ["products", "vehicles"] }
 );
 
@@ -204,7 +205,7 @@ export const getCompatibilityCount = unstable_cache(
       where: { id: { in: productIds }, ...(activeOnly ? { isActive: true } : {}) },
     });
   },
-  ["compatibility-count-v2"],
+  ["compatibility-count-v3"],
   { revalidate: COMPATIBILITY_REVALIDATE, tags: ["products", "vehicles"] }
 );
 

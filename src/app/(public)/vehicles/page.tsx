@@ -18,6 +18,8 @@ import { VEHICLE_GROUPS, categoryByValue } from "@/lib/vehicle-categories";
 import { SegmentVisual } from "@/components/catalog/segment-visual";
 import { Eyebrow } from "@/components/ui/technical";
 
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Select Your Vehicle",
   description:

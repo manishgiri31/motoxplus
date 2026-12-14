@@ -7,6 +7,8 @@ import { SegmentExplorer } from "@/components/vehicles/segment-explorer";
 import { parsePageParam } from "@/lib/query-limits";
 import { buildMetadata } from "@/lib/seo";
 
+export const dynamic = "force-dynamic";
+
 interface ElectricPageProps {
   searchParams: Promise<{
     brand?: string;

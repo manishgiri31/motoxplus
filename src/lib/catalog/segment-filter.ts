@@ -1,6 +1,5 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { buildVehicleCompatibilityWhere } from "@/lib/product-search";
 import { getCompatibleProductIds, type CompatibilityFilter } from "@/lib/vehicle/compatibility";
 import {
   buildSegmentVehicleWhere,
@@ -87,7 +86,7 @@ export async function resolveCatalogVehicleProductFilter(
   const [matchedVehicles, selectedSection, matchedBrand] = await Promise.all([
     prisma.vehicle.findMany({
       where: vehicleWhere,
-      select: { id: true, name: true, searchAliases: true },
+      select: { id: true },
     }),
     sectionSlug
       ? prisma.vehiclePartSection.findFirst({ where: { slug: sectionSlug }, select: { id: true } })
@@ -114,41 +113,25 @@ export async function resolveCatalogVehicleProductFilter(
   }
 
   const vehicleIds = matchedVehicles.map((v) => v.id);
-  const terms = Array.from(
-    new Set(matchedVehicles.flatMap((v) => [v.name, ...(v.searchAliases ?? [])]).filter(Boolean))
-  );
 
-  const matrixRows = await prisma.productCompatibility.findMany({
-    where: {
-      isActive: true,
-      vehicleId: { in: vehicleIds },
-      NOT: { confidence: "INCOMPATIBLE" },
-      ...(selectedSection ? { OR: [{ sectionId: null }, { sectionId: selectedSection.id }] } : {}),
-    },
-    select: { productId: true },
-  });
-  const matrixIds = Array.from(new Set(matrixRows.map((r) => r.productId)));
-
-  let legacyIds: string[] = [];
-  if (!selectedSection && terms.length > 0) {
-    const legacyWhere = await buildVehicleCompatibilityWhere(terms, true);
-    const legacyProducts = await prisma.product.findMany({
-      where: {
-        ...legacyWhere,
-        compatibilities: { none: { isActive: true } },
+  // Use the indexed ProductCompatibility matrix directly rather than scanning
+  // 31k+ Product rows with unnest(compatibility) / description ILIKE ANY(terms).
+  const matrixWhere: Prisma.ProductWhereInput = {
+    compatibilities: {
+      some: {
+        isActive: true,
+        vehicleId: { in: vehicleIds },
+        NOT: { confidence: "INCOMPATIBLE" },
+        ...(selectedSection ? { OR: [{ sectionId: null }, { sectionId: selectedSection.id }] } : {}),
       },
-      select: { id: true },
-    });
-    legacyIds = legacyProducts.map((p) => p.id);
-  }
-
-  const combinedIds = Array.from(new Set([...matrixIds, ...legacyIds]));
+    },
+  };
 
   if (segmentKey === "four-wheeler" && !brandSlug && !selectedSection) {
     return {
       where: {
         OR: [
-          { id: { in: combinedIds } },
+          matrixWhere,
           {
             compatibilities: { none: { isActive: true } },
             vendor: { vehicleSegments: { has: "PASSENGER_CAR" } },
@@ -161,7 +144,7 @@ export async function resolveCatalogVehicleProductFilter(
   }
 
   return {
-    where: { id: { in: combinedIds } },
+    where: matrixWhere,
     segmentKey,
     brandName,
   };
