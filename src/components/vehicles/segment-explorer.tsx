@@ -124,7 +124,7 @@ export function SegmentExplorer({
 }: Props) {
   const router = useRouter();
   const [modelQuery, setModelQuery] = useState("");
-  const [groupMode, setGroupMode] = useState<ProductGroupMode>("none");
+  const [groupMode, setGroupMode] = useState<ProductGroupMode>(selectedVehicle ? "category" : "none");
   const totalPages = Math.max(1, Math.ceil(totalProducts / pageSize));
 
   const visibleVehicles = useMemo(() => {
@@ -499,10 +499,10 @@ export function SegmentExplorer({
                           {isSelected ? "Clear model filter" : "Filter parts below ↓"}
                         </Link>
                         <Link
-                          href={`/vehicles/${catSlug}/${v.slug}`}
+                          href={`/vehicles/${catSlug}/${v.slug}#compatible-parts`}
                           className="inline-flex items-center gap-1 text-mx-black hover:text-[var(--red)]"
                         >
-                          Specs &amp; 360° <ExternalLink size={11} aria-hidden />
+                          All Parts by Section <ExternalLink size={11} aria-hidden />
                         </Link>
                       </div>
                     </div>

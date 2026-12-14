@@ -7,13 +7,14 @@ import { useSession } from "next-auth/react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight, Lock, CheckCircle2, AlertTriangle, HelpCircle, ChevronRight, X, Expand,
-  Star, ChevronDown, MessageCircle, Phone, PackageSearch, Wrench,
+  Star, ChevronDown, MessageCircle, Phone, PackageSearch, Wrench, Search, Layers,
 } from "lucide-react";
 import { VariantSelector } from "@/components/vehicles/variant-selector";
 import { SectionNav } from "@/components/vehicles/section-nav";
 import { PartsDiagram } from "@/components/vehicles/parts-diagram";
 import { Spin360Viewer } from "@/components/vehicles/spin-360-viewer";
 import { VehicleImage } from "@/components/vehicles/vehicle-image";
+import { PartThumbnail, groupProductsBy, resolveProductThumb } from "@/components/catalog/visual-cards";
 import { categoryBySlug } from "@/lib/vehicle-categories";
 import { Button } from "@/components/ui/button";
 
@@ -122,13 +123,15 @@ interface CompatibleProduct {
   id: string;
   slug: string;
   name: string;
+  brand?: string | null;
   partNumber: string;
   price: number;
   mrp: number | null;
   moq: number;
   images: string[];
   productImages?: { imageUrl: string; isPrimary: boolean }[];
-  category: { name: string };
+  variants?: { imageUrl?: string | null; images?: { imageUrl?: string | null }[] }[];
+  category: { name: string; slug?: string };
   fitment?: FitmentData;
 }
 
@@ -230,8 +233,43 @@ export function VehicleDetailClient({
   const [selectedColorId, setSelectedColorId] = useState<string | null>(vehicle.colors[0]?.id ?? null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
+  const [partQuery, setPartQuery] = useState("");
+  const [selectedCategoryName, setSelectedCategoryName] = useState<string | null>(null);
+  const [groupByCategory, setGroupByCategory] = useState(true);
   const categoryLabel = categoryBySlug(categorySlug)?.label ?? categorySlug;
   const touchStartX = useRef<number | null>(null);
+
+  const partCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of compatibleProducts) {
+      const cname = p.category?.name || "Other Parts";
+      counts.set(cname, (counts.get(cname) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [compatibleProducts]);
+
+  const filteredCompatibleProducts = useMemo(() => {
+    const q = partQuery.trim().toLowerCase();
+    return compatibleProducts.filter((p) => {
+      if (selectedCategoryName && (p.category?.name || "Other Parts") !== selectedCategoryName) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.partNumber.toLowerCase().includes(q) ||
+        (p.brand ?? "").toLowerCase().includes(q) ||
+        (p.category?.name ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [compatibleProducts, selectedCategoryName, partQuery]);
+
+  const partGroups = useMemo(
+    () => groupProductsBy(filteredCompatibleProducts, groupByCategory ? "category" : "none"),
+    [filteredCompatibleProducts, groupByCategory]
+  );
 
   const galleryLength = vehicle.gallery.length;
   const showNextImage = () => setLightboxIndex((i) => (i === null ? null : (i + 1) % galleryLength));
@@ -539,106 +577,190 @@ export function VehicleDetailClient({
       )}
 
       {/* Compatible Parts */}
-      <section className="py-12 px-4 md:px-8">
+      <section id="compatible-parts" className="py-12 px-4 md:px-8">
         <div className="max-w-7xl mx-auto">
           <div className="sticky top-[72px] md:top-[88px] z-30 -mx-4 md:-mx-8 px-4 md:px-8 py-4 bg-[var(--paper)]/92 backdrop-blur-xl border-b border-[var(--line)] mb-6">
-            <div className="flex items-center justify-between mb-4 gap-4 flex-wrap">
-              <h2 className="font-display text-xl font-bold text-[var(--ink)]">Compatible Parts</h2>
-              {compatibleCount > 0 && (
-                <Link
-                  href={`/products?vehicle=${vehicle.slug}${selection.variantSlug ? `&variant=${selection.variantSlug}` : ""}${selection.sectionSlug ? `&section=${selection.sectionSlug}` : ""}`}
-                  className="group flex items-center gap-2 text-[var(--red)] hover:text-[var(--red-hover)] font-semibold text-sm transition-colors"
+            <div className="flex items-center justify-between mb-3 gap-4 flex-wrap">
+              <div>
+                <h2 className="font-display text-xl font-bold text-[var(--ink)]">
+                  Compatible Parts ({compatibleCount})
+                </h2>
+                <p className="text-xs text-[var(--muted)] mt-0.5">
+                  Organized by vehicle section &amp; part type for {vehicle.manufacturer.name} {vehicle.name}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="relative">
+                  <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
+                  <input
+                    type="search"
+                    value={partQuery}
+                    onChange={(e) => setPartQuery(e.target.value)}
+                    placeholder="Filter this vehicle's parts…"
+                    aria-label="Filter compatible parts"
+                    className="h-8 w-52 rounded-sm border border-[var(--line)] bg-white pl-8 pr-3 text-xs text-[var(--ink)] focus:border-[var(--red)] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGroupByCategory((v) => !v)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-bold transition-colors ${
+                    groupByCategory
+                      ? "border-mx-black bg-mx-black text-white"
+                      : "border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--red)]"
+                  }`}
                 >
-                  View all {compatibleCount} compatible parts
-                  <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
-                </Link>
-              )}
+                  <Layers size={13} />
+                  {groupByCategory ? "Grouped by Type" : "Group by Type"}
+                </button>
+                {compatibleCount > 0 && (
+                  <Link
+                    href={`/products?vehicle=${vehicle.slug}${selection.variantSlug ? `&variant=${selection.variantSlug}` : ""}${selection.sectionSlug ? `&section=${selection.sectionSlug}` : ""}`}
+                    className="group flex items-center gap-1.5 text-[var(--red)] hover:text-[var(--red-hover)] font-semibold text-xs transition-colors"
+                  >
+                    Open all {compatibleCount} in Catalog
+                    <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform" />
+                  </Link>
+                )}
+              </div>
             </div>
 
-            {sections.length > 0 && <SectionNav sections={sections} selectedSectionSlug={selection.sectionSlug} />}
+            {sections.length > 0 && (
+              <div className="mb-2.5">
+                <SectionNav sections={sections} selectedSectionSlug={selection.sectionSlug} />
+              </div>
+            )}
+
+            {partCategories.length > 1 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategoryName(null)}
+                  className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors ${
+                    !selectedCategoryName
+                      ? "border-[var(--red)] bg-[var(--red)] text-white"
+                      : "border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--red)]"
+                  }`}
+                >
+                  All Types ({compatibleProducts.length})
+                </button>
+                {partCategories.map((cat) => (
+                  <button
+                    key={cat.name}
+                    type="button"
+                    onClick={() =>
+                      setSelectedCategoryName((prev) => (prev === cat.name ? null : cat.name))
+                    }
+                    className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold transition-colors ${
+                      selectedCategoryName === cat.name
+                        ? "border-[var(--red)] bg-[var(--red)] text-white"
+                        : "border-[var(--line)] bg-white text-[var(--ink)] hover:border-[var(--red)]"
+                    }`}
+                  >
+                    {cat.name} ({cat.count})
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {compatibleProducts.length === 0 ? (
-            <p className="text-[var(--muted)] text-sm">No compatible parts found yet for this model.</p>
+          {filteredCompatibleProducts.length === 0 ? (
+            <p className="text-[var(--muted)] text-sm">
+              {compatibleProducts.length === 0
+                ? "No compatible parts found yet for this model."
+                : "No parts match the selected category/search filter."}
+            </p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {compatibleProducts.map((p) => {
-                const thumb =
-                  p.productImages && p.productImages.length > 0 ? p.productImages[0].imageUrl : p.images[0];
-                const badge = p.fitment ? CONFIDENCE_BADGE[p.fitment.confidence] : null;
-                return (
-                  <Link
-                    key={p.id}
-                    href={`/products/${p.id}`}
-                    className="group bg-[var(--card)] hover:bg-[var(--paper)] transition-colors block"
-                  >
-                    <div className="relative h-40 bg-[var(--paper)] border-b border-[var(--line)] flex items-center justify-center overflow-hidden">
-                      {thumb ? (
-                        <Image
-                          src={thumb}
-                          alt={p.name}
-                          fill
-                          className="object-cover group-hover:scale-105 transition-transform duration-500"
-                          sizes="280px"
-                          unoptimized
-                        />
-                      ) : (
-                        <div className="text-5xl text-[var(--line)] font-black">◈</div>
-                      )}
-                      <div className="absolute top-3 left-3">
-                        <span className="bg-[var(--card)]/95 border border-[var(--line)] text-[var(--ink)] text-12 font-bold px-2 py-1">
-                          {p.category.name}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="p-4">
-                      <h3 className="text-[var(--ink)] font-bold text-sm mb-2 line-clamp-2 group-hover:text-[var(--red)] transition-colors">
-                        {p.name}
+            <div className="space-y-8">
+              {partGroups.map((group) => (
+                <div key={group.key}>
+                  {group.label && (
+                    <div className="mb-3 flex items-center justify-between border-b border-[var(--line)] pb-2">
+                      <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--ink)]">
+                        {group.label}
                       </h3>
-                      {badge && (
-                        <div
-                          className={`inline-flex items-center gap-1 mb-2 px-2 py-0.5 rounded-full border text-12 font-bold uppercase ${badge.className}`}
-                        >
-                          <badge.Icon size={10} />
-                          {badge.label}
-                        </div>
-                      )}
-                      <div className="pt-3 border-t border-[var(--line)] flex items-end justify-between">
-                        {isCustomer ? (
-                          <div>
-                            <div className="text-[var(--muted)] text-12 font-bold mb-0.5">MRP</div>
-                            {p.mrp ? (
-                              <div className="tnum text-[var(--red)] font-black text-base leading-tight">
-                                ₹{p.mrp.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                              </div>
-                            ) : (
-                              <span className="tnum text-[var(--muted)] text-xs">Not available for retail</span>
-                            )}
-                          </div>
-                        ) : (
-                          <div>
-                            <div className="text-[var(--muted)] text-12 font-bold mb-0.5">Dealer Price</div>
-                            <div className="tnum text-[var(--red)] font-black text-base leading-tight">
-                              ₹{p.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                            </div>
-                            {p.mrp && p.mrp > p.price && (
-                              <span className="tnum text-[var(--muted)] text-12 line-through">
-                                MRP ₹{p.mrp.toLocaleString("en-IN")}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        {!isDealer && !isCustomer && (
-                          <div className="flex items-center gap-1.5 border border-[var(--red)]/20 rounded-sm px-2 py-1">
-                            <Lock size={9} className="text-[var(--red)]" />
-                            <span className="text-[var(--red)] text-12 font-bold">Login</span>
-                          </div>
-                        )}
-                      </div>
+                      <span className="text-xs font-semibold text-[var(--muted)] tnum">
+                        {group.items.length} {group.items.length === 1 ? "part" : "parts"}
+                      </span>
                     </div>
-                  </Link>
-                );
-              })}
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4">
+                    {group.items.map((p) => {
+                      const thumb = resolveProductThumb(p);
+                      const badge = p.fitment ? CONFIDENCE_BADGE[p.fitment.confidence] : null;
+                      return (
+                        <Link
+                          key={p.id}
+                          href={`/products/${p.slug || p.id}?vehicle=${vehicle.slug}`}
+                          className="group bg-[var(--card)] border border-[var(--line)] hover:border-[var(--red)]/50 transition-colors flex flex-col overflow-hidden"
+                        >
+                          <div className="relative border-b border-[var(--line)] bg-[#F5F5F7]">
+                            <PartThumbnail src={thumb} alt={p.name} className="h-40 rounded-none" />
+                            <div className="absolute top-2 left-2">
+                              <span className="rounded-full bg-mx-black/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                {p.category.name}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="p-3.5 flex flex-1 flex-col">
+                            <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                              <span className="font-bold uppercase text-[var(--red)] truncate">
+                                {p.brand || "MOTOXPLUS"}
+                              </span>
+                              <span className="font-mono text-[var(--muted)] truncate">
+                                {p.partNumber}
+                              </span>
+                            </div>
+                            <h4 className="text-[var(--ink)] font-bold text-sm mb-2 line-clamp-2 group-hover:text-[var(--red)] transition-colors">
+                              {p.name}
+                            </h4>
+                            {badge && (
+                              <div
+                                className={`inline-flex w-fit items-center gap-1 mb-2 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${badge.className}`}
+                              >
+                                <badge.Icon size={10} />
+                                {badge.label}
+                              </div>
+                            )}
+                            <div className="mt-auto pt-3 border-t border-[var(--line)] flex items-end justify-between">
+                              {isCustomer ? (
+                                <div>
+                                  <div className="text-[var(--muted)] text-12 font-bold mb-0.5">MRP</div>
+                                  {p.mrp ? (
+                                    <div className="tnum text-[var(--red)] font-black text-base leading-tight">
+                                      ₹{p.mrp.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                                    </div>
+                                  ) : (
+                                    <span className="tnum text-[var(--muted)] text-xs">Not available for retail</span>
+                                  )}
+                                </div>
+                              ) : (
+                                <div>
+                                  <div className="text-[var(--muted)] text-12 font-bold mb-0.5">Dealer Price</div>
+                                  <div className="tnum text-[var(--red)] font-black text-base leading-tight">
+                                    ₹{p.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                                  </div>
+                                  {p.mrp && p.mrp > p.price && (
+                                    <span className="tnum text-[var(--muted)] text-12 line-through">
+                                      MRP ₹{p.mrp.toLocaleString("en-IN")}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {!isDealer && !isCustomer && (
+                                <div className="flex items-center gap-1.5 border border-[var(--red)]/20 rounded-sm px-2 py-1">
+                                  <Lock size={9} className="text-[var(--red)]" />
+                                  <span className="text-[var(--red)] text-12 font-bold">Login</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

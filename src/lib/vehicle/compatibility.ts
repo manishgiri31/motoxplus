@@ -173,14 +173,22 @@ export const getCompatibleProducts = unstable_cache(
       include: {
         category: true,
         productImages: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }], take: 1 },
+        variants: {
+          where: { isActive: true },
+          select: {
+            imageUrl: true,
+            images: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }], take: 1, select: { imageUrl: true } },
+          },
+          take: 2,
+        },
       },
       take,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ category: { sortOrder: "asc" } }, { brand: "asc" }, { name: "asc" }],
     });
 
     return products.map((p) => ({ ...p, fitment: byProduct.get(p.id)! }));
   },
-  ["compatibility-products-v1"],
+  ["compatibility-products-v2"],
   { revalidate: COMPATIBILITY_REVALIDATE, tags: ["products", "vehicles"] }
 );
 
@@ -196,7 +204,7 @@ export const getCompatibilityCount = unstable_cache(
       where: { id: { in: productIds }, ...(activeOnly ? { isActive: true } : {}) },
     });
   },
-  ["compatibility-count-v1"],
+  ["compatibility-count-v2"],
   { revalidate: COMPATIBILITY_REVALIDATE, tags: ["products", "vehicles"] }
 );
 
@@ -220,6 +228,6 @@ export const getVehicleSections = unstable_cache(
       orderBy: { sortOrder: "asc" },
     });
   },
-  ["vehicle-sections-v1"],
+  ["vehicle-sections-v2"],
   { revalidate: COMPATIBILITY_REVALIDATE, tags: ["vehicles"] }
 );

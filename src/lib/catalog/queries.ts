@@ -4,6 +4,7 @@ import { BROWSABLE_CATEGORY_WHERE, productCategorySlugWhere } from "@/lib/catalo
 import { resolveCatalogVehicleProductFilter } from "@/lib/catalog/segment-filter";
 import { buildProductOrderBy, parseProductSort } from "@/lib/catalog/product-sorting";
 import {
+  FOUR_WHEELER_TAGS,
   STOREFRONT_SEGMENTS,
   vehicleSegmentKey,
   type StorefrontSegmentKey,
@@ -97,7 +98,7 @@ async function fetchCatalogList(params: CatalogListParams) {
   };
 }
 
-export const getCatalogList = unstable_cache(fetchCatalogList, ["catalog-list-v3"], {
+export const getCatalogList = unstable_cache(fetchCatalogList, ["catalog-list-v4"], {
   revalidate: CATALOG_REVALIDATE,
   // "vehicles" too: the ?segment=/?brand=/?vehicle=/?variant=/?section= filter path resolves
   // vehicle/variant/section data fresh on a cache miss, so a stale hit could keep
@@ -189,7 +190,12 @@ export const getReviewStats = unstable_cache(fetchReviewStats, ["review-stats-v1
 
 async function fetchVehiclesByCategory(categoryValue: VehicleCategory) {
   return prisma.vehicle.findMany({
-    where: { category: categoryValue, isActive: true },
+    where: {
+      category: categoryValue,
+      isActive: true,
+      powertrain: { not: "ELECTRIC" },
+      NOT: { searchAliases: { hasSome: [...FOUR_WHEELER_TAGS] } },
+    },
     include: { manufacturer: { select: { name: true, logo: true } } },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
   });
@@ -281,7 +287,7 @@ async function fetchVehicleDetail(params: VehicleDetailFetchParams) {
 
   const [compatibleProducts, compatibleCount, reviews, accessories, recommendations, faqs, relatedVehicles] =
     await Promise.all([
-      getCompatibleProducts(filter, { take: 8 }),
+      getCompatibleProducts(filter, { take: 240 }),
       getCompatibilityCount(filter),
       prisma.review.findMany({
         where: { vehicleId: vehicle.id, isApproved: true },
@@ -341,7 +347,7 @@ async function fetchVehicleDetail(params: VehicleDetailFetchParams) {
   };
 }
 
-export const getVehicleDetail = unstable_cache(fetchVehicleDetail, ["vehicle-detail-v1"], {
+export const getVehicleDetail = unstable_cache(fetchVehicleDetail, ["vehicle-detail-v2"], {
   revalidate: CATALOG_REVALIDATE,
   tags: ["vehicles", "products", "reviews"],
 });
@@ -430,7 +436,7 @@ async function fetchVehicleFilterTaxonomy(): Promise<FilterTaxonomyVehicle[]> {
 
 export const getVehicleFilterTaxonomy = unstable_cache(
   fetchVehicleFilterTaxonomy,
-  ["vehicle-filter-taxonomy-v2"],
+  ["vehicle-filter-taxonomy-v3"],
   { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products"] }
 );
 
@@ -539,22 +545,30 @@ async function fetchHomepageSegmentShowcase(): Promise<HomepageSegmentData[]> {
         )
         .map(({ sortOrder: _so, ...b }) => b);
 
-      const models: HomepageSegmentModelSummary[] = segVehicles.slice(0, 8).map((v) => ({
-        slug: v.slug,
-        name: v.name,
-        heroImage: v.heroImage ?? v.gallery[0]?.imageUrl ?? null,
-        engineCc: v.engineCc,
-        powertrain: v.powertrain,
-        yearFrom: v.yearFrom,
-        yearTo: v.yearTo,
-        categorySlug: categoryByValue(v.category)?.slug ?? "motorcycle",
-        partCount: v._count.compatibilities,
-        manufacturer: {
-          name: v.manufacturer.name,
-          slug: v.manufacturer.slug,
-          logo: v.manufacturer.logo,
-        },
-      }));
+      const models: HomepageSegmentModelSummary[] = [...segVehicles]
+        .sort(
+          (a, b) =>
+            b._count.compatibilities - a._count.compatibilities ||
+            a.sortOrder - b.sortOrder ||
+            a.name.localeCompare(b.name)
+        )
+        .slice(0, 8)
+        .map((v) => ({
+          slug: v.slug,
+          name: v.name,
+          heroImage: v.heroImage ?? v.gallery[0]?.imageUrl ?? null,
+          engineCc: v.engineCc,
+          powertrain: v.powertrain,
+          yearFrom: v.yearFrom,
+          yearTo: v.yearTo,
+          categorySlug: categoryByValue(v.category)?.slug ?? "motorcycle",
+          partCount: v._count.compatibilities,
+          manufacturer: {
+            name: v.manufacturer.name,
+            slug: v.manufacturer.slug,
+            logo: v.manufacturer.logo,
+          },
+        }));
 
       const productFilter = await resolveCatalogVehicleProductFilter({ segment: seg.key });
       const where = { isActive: true, ...productFilter.where };
@@ -601,7 +615,7 @@ async function fetchHomepageSegmentShowcase(): Promise<HomepageSegmentData[]> {
 
 export const getHomepageSegmentShowcase = unstable_cache(
   fetchHomepageSegmentShowcase,
-  ["homepage-segment-showcase-v2"],
+  ["homepage-segment-showcase-v3"],
   { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products", "categories"] }
 );
 
@@ -759,6 +773,6 @@ async function fetchSegmentExplorerData(params: SegmentExplorerParams) {
 
 export const getSegmentExplorerData = unstable_cache(
   fetchSegmentExplorerData,
-  ["segment-explorer-v2"],
+  ["segment-explorer-v3"],
   { revalidate: CATALOG_REVALIDATE, tags: ["vehicles", "products", "categories"] }
 );

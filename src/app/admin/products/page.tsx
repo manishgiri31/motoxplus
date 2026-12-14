@@ -6,16 +6,18 @@ import { ProductsTable } from "@/components/admin/products-table";
 import { buildSearchWhere } from "@/lib/product-search";
 
 const SORT_OPTIONS = [
-  { value: "newest",   label: "Newest First",    orderBy: { createdAt: "desc" as const } },
-  { value: "part_asc", label: "Part No. A→Z",    orderBy: { partNumber: "asc"  as const } },
-  { value: "part_desc",label: "Part No. Z→A",    orderBy: { partNumber: "desc" as const } },
-  { value: "sku_asc",  label: "SKU A→Z",         orderBy: { sku: "asc"  as const } },
-  { value: "sku_desc", label: "SKU Z→A",         orderBy: { sku: "desc" as const } },
+  { value: "newest",   label: "Newest First",      orderBy: [{ createdAt: "desc" as const }] },
+  { value: "type_asc", label: "Part Type & Brand", orderBy: [{ category: { sortOrder: "asc" as const } }, { category: { name: "asc" as const } }, { brand: "asc" as const }, { name: "asc" as const }] },
+  { value: "brand_asc",label: "Brand A→Z",         orderBy: [{ brand: "asc" as const }, { category: { name: "asc" as const } }, { name: "asc" as const }] },
+  { value: "part_asc", label: "Part No. A→Z",      orderBy: [{ partNumber: "asc"  as const }] },
+  { value: "part_desc",label: "Part No. Z→A",      orderBy: [{ partNumber: "desc" as const }] },
+  { value: "sku_asc",  label: "SKU A→Z",           orderBy: [{ sku: "asc"  as const }] },
+  { value: "sku_desc", label: "SKU Z→A",           orderBy: [{ sku: "desc" as const }] },
 ];
 
 export default async function AdminProductsPage(
   props: {
-    searchParams: Promise<{ page?: string; category?: string; vendor?: string; search?: string; sort?: string }>;
+    searchParams: Promise<{ page?: string; category?: string; vehicle?: string; vendor?: string; search?: string; sort?: string }>;
   }
 ) {
   const searchParams = await props.searchParams;
@@ -29,10 +31,32 @@ export default async function AdminProductsPage(
 
   const where: Record<string, unknown> = { ...searchWhere };
   if (searchParams.category) where.categoryId = searchParams.category;
+  if (searchParams.vehicle) {
+    where.compatibilities = { some: { vehicleId: searchParams.vehicle, isActive: true } };
+  }
   if (searchParams.vendor === "pending") { where.vendorId = { not: null }; where.isActive = false; }
-  else if (searchParams.vendor === "all") where.vendorId = { not: null };
+  else if (searchParams.vendor === "all") { where.vendorId = { not: null }; }
 
-  const [products, categories, total, pendingVendorCount] = await Promise.all([
+  const adminHref = (overrides: Record<string, string | number | null | undefined>) => {
+    const state: Record<string, string | undefined> = {
+      category: searchParams.category,
+      vehicle: searchParams.vehicle,
+      vendor: searchParams.vendor,
+      search,
+      sort: sortKey !== "newest" ? sortKey : undefined,
+    };
+    for (const [k, v] of Object.entries(overrides)) {
+      state[k] = v == null || v === "" ? undefined : String(v);
+    }
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(state)) {
+      if (v) sp.set(k, v);
+    }
+    const qs = sp.toString();
+    return qs ? `/admin/products?${qs}` : "/admin/products";
+  };
+
+  const [products, categories, vehicles, total, pendingVendorCount] = await Promise.all([
     prisma.product.findMany({
       where,
       include: {
@@ -44,7 +68,20 @@ export default async function AdminProductsPage(
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
-    prisma.category.findMany({ orderBy: { sortOrder: "asc" } }),
+    prisma.category.findMany({
+      where: { products: { some: {} } },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+    }),
+    prisma.vehicle.findMany({
+      where: { isActive: true, compatibilities: { some: { isActive: true } } },
+      select: {
+        id: true,
+        name: true,
+        manufacturer: { select: { name: true } },
+        _count: { select: { compatibilities: { where: { isActive: true } } } },
+      },
+      orderBy: [{ manufacturer: { sortOrder: "asc" } }, { name: "asc" }],
+    }),
     prisma.product.count({ where }),
     prisma.product.count({ where: { vendorId: { not: null }, isActive: false } }),
   ]);
@@ -95,6 +132,7 @@ export default async function AdminProductsPage(
       {/* Search bar */}
       <form method="GET" action="/admin/products" className="mb-5">
         {searchParams.category && <input type="hidden" name="category" value={searchParams.category} />}
+        {searchParams.vehicle && <input type="hidden" name="vehicle" value={searchParams.vehicle} />}
         {searchParams.vendor && <input type="hidden" name="vendor" value={searchParams.vendor} />}
         {sortKey !== "newest" && <input type="hidden" name="sort" value={sortKey} />}
         <div className="relative max-w-md">
@@ -119,25 +157,25 @@ export default async function AdminProductsPage(
 
       {/* Vendor filter tabs */}
       <div className="flex gap-2 mb-4">
-        <Link href={`/admin/products?${new URLSearchParams({ ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`} className={`px-3 py-1.5 rounded-pill text-xs font-normal uppercase transition-colors ${!searchParams.vendor ? "bg-[var(--accent)] text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)]"}`}>All</Link>
-        <Link href={`/admin/products?${new URLSearchParams({ vendor: "all", ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`} className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-colors ${searchParams.vendor === "all" ? "bg-amber-600 text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)]"}`}>Vendor Products</Link>
-        <Link href={`/admin/products?${new URLSearchParams({ vendor: "pending", ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`} className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-colors ${searchParams.vendor === "pending" ? "bg-yellow-600 text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)]"}`}>
+        <Link href={adminHref({ vendor: null, page: null })} className={`px-3 py-1.5 rounded-pill text-xs font-normal uppercase transition-colors ${!searchParams.vendor ? "bg-[var(--accent)] text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)]"}`}>All</Link>
+        <Link href={adminHref({ vendor: "all", page: null })} className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-colors ${searchParams.vendor === "all" ? "bg-amber-600 text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)]"}`}>Vendor Products</Link>
+        <Link href={adminHref({ vendor: "pending", page: null })} className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-colors ${searchParams.vendor === "pending" ? "bg-yellow-600 text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)]"}`}>
           Pending Review {pendingVendorCount > 0 && <span className="ml-1 bg-yellow-500 text-black rounded-full px-1.5 text-12">{pendingVendorCount}</span>}
         </Link>
       </div>
 
-      {/* Category filter */}
+      {/* Category (Part Type) filter */}
       <div className="flex flex-wrap gap-2 mb-4">
         <Link
-          href={`/admin/products?${new URLSearchParams({ ...(searchParams.vendor && { vendor: searchParams.vendor }), ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`}
+          href={adminHref({ category: null, page: null })}
           className={`px-3 py-2 rounded-pill text-xs font-semibold uppercase transition-colors ${!searchParams.category ? "bg-[var(--accent)] text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-red-600/50"}`}
         >
-          All
+          All Types
         </Link>
         {categories.map((cat) => (
           <Link
             key={cat.id}
-            href={`/admin/products?${new URLSearchParams({ category: cat.id, ...(searchParams.vendor && { vendor: searchParams.vendor }), ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`}
+            href={adminHref({ category: cat.id, page: null })}
             className={`px-3 py-2 rounded-pill text-xs font-semibold uppercase transition-colors ${searchParams.category === cat.id ? "bg-[var(--accent)] text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-red-600/50"}`}
           >
             {cat.name}
@@ -145,13 +183,35 @@ export default async function AdminProductsPage(
         ))}
       </div>
 
+      {/* Vehicle Model filter */}
+      {vehicles.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-2 mb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <span className="text-[var(--text-muted)] text-xs font-semibold shrink-0">Model:</span>
+          <Link
+            href={adminHref({ vehicle: null, page: null })}
+            className={`shrink-0 px-3 py-1.5 rounded-pill text-xs font-semibold transition-colors ${!searchParams.vehicle ? "bg-[var(--accent)] text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-red-600/50"}`}
+          >
+            All Models
+          </Link>
+          {vehicles.map((v) => (
+            <Link
+              key={v.id}
+              href={adminHref({ vehicle: searchParams.vehicle === v.id ? null : v.id, page: null })}
+              className={`shrink-0 px-3 py-1.5 rounded-pill text-xs font-semibold transition-colors ${searchParams.vehicle === v.id ? "bg-[var(--accent)] text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-red-600/50"}`}
+            >
+              {v.manufacturer.name} {v.name} ({v._count.compatibilities})
+            </Link>
+          ))}
+        </div>
+      )}
+
       {/* Sort selector */}
-      <div className="flex items-center gap-2 mb-6">
+      <div className="flex flex-wrap items-center gap-2 mb-6">
         <span className="text-[var(--text-muted)] text-xs font-semibold">Sort:</span>
         {SORT_OPTIONS.map((opt) => (
           <Link
             key={opt.value}
-            href={`/admin/products?${new URLSearchParams({ ...(searchParams.category && { category: searchParams.category }), ...(searchParams.vendor && { vendor: searchParams.vendor }), ...(search && { search }), ...(opt.value !== "newest" && { sort: opt.value }) }).toString()}`}
+            href={adminHref({ sort: opt.value === "newest" ? null : opt.value, page: null })}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${sortKey === opt.value ? "bg-zinc-700 text-white border border-zinc-500" : "glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-zinc-500"}`}
           >
             {opt.label}
@@ -165,7 +225,7 @@ export default async function AdminProductsPage(
         <div className="flex items-center justify-center gap-2 mt-8">
           {page > 1 && (
             <Link
-              href={`/admin/products?${new URLSearchParams({ page: String(page - 1), ...(searchParams.category && { category: searchParams.category }), ...(searchParams.vendor && { vendor: searchParams.vendor }), ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`}
+              href={adminHref({ page: page - 1 })}
               className="w-10 h-10 flex items-center justify-center rounded-xl glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-red-600/50 hover:text-white transition-colors"
             >
               ‹
@@ -178,7 +238,7 @@ export default async function AdminProductsPage(
             return Array.from({ length: end - start + 1 }, (_, i) => start + i).map((p) => (
               <Link
                 key={p}
-                href={`/admin/products?${new URLSearchParams({ page: String(p), ...(searchParams.category && { category: searchParams.category }), ...(searchParams.vendor && { vendor: searchParams.vendor }), ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`}
+                href={adminHref({ page: p })}
                 className={`w-10 h-10 flex items-center justify-center rounded-xl text-sm font-bold transition-colors ${p === page ? "bg-[var(--accent)] text-white" : "glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-red-600/50 hover:text-white"}`}
               >
                 {p}
@@ -187,7 +247,7 @@ export default async function AdminProductsPage(
           })()}
           {page < totalPages && (
             <Link
-              href={`/admin/products?${new URLSearchParams({ page: String(page + 1), ...(searchParams.category && { category: searchParams.category }), ...(searchParams.vendor && { vendor: searchParams.vendor }), ...(search && { search }), ...(sortKey !== "newest" && { sort: sortKey }) }).toString()}`}
+              href={adminHref({ page: page + 1 })}
               className="w-10 h-10 flex items-center justify-center rounded-xl glass border border-[var(--border-color)] text-[var(--text-muted)] hover:border-red-600/50 hover:text-white transition-colors"
             >
               ›
