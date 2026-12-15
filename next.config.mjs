@@ -102,20 +102,22 @@ const nextConfig = {
         destination: "https://motoxplus.com/:path*",
         permanent: true,
       },
+      // Legacy direct APK paths redirect cleanly to the official Google Play Store listing.
+      {
+        source: "/downloads/motoxplus.apk",
+        destination: "https://play.google.com/store/apps/details?id=com.motoxplus.app",
+        permanent: true,
+      },
+      {
+        source: "/app-release.apk",
+        destination: "https://play.google.com/store/apps/details?id=com.motoxplus.app",
+        permanent: true,
+      },
     ];
   },
 
   async rewrites() {
     return [
-      // Android APK — the file lives in the Cloudflare R2 bucket (motoxplus-assets)
-      // but is served under our own origin so the floating "Get the Android App"
-      // badge's `download` attribute works (same-origin) and the URL stays on-brand.
-      // R2 sets Content-Type + Content-Disposition: attachment, so one click saves
-      // the file. Upload a new build with:
-      //   wrangler r2 object put motoxplus-assets/downloads/motoxplus.apk \
-      //     --file app-release.apk \
-      //     --content-type application/vnd.android.package-archive \
-      //     --content-disposition 'attachment; filename="motoxplus.apk"' --remote
       // Site search lives in the Java API (backend-java SearchController). In production
       // Nginx routes /api/search straight to Java; this rewrite covers `next dev` and any
       // deployment where Next.js is hit directly. There is deliberately no Next.js route.
@@ -128,11 +130,6 @@ const nextConfig = {
       {
         source: "/api/v1/:path*",
         destination: `${(process.env.JAVA_API_URL || "http://127.0.0.1:8080").replace(/\/+$/, "")}/api/v1/:path*`,
-      },
-      {
-        source: "/downloads/motoxplus.apk",
-        destination:
-          "https://pub-966fa80d99d64e388b250232523a507f.r2.dev/downloads/motoxplus.apk",
       },
     ];
   },

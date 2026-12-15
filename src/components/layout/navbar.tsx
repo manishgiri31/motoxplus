@@ -8,7 +8,7 @@ import { useSession } from "next-auth/react";
 import { Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { StoreButton } from "@/components/store/button";
-import { APK_DOWNLOAD_URL } from "@/components/ui/android-app-button";
+import { ANDROID_APP_URL } from "@/components/ui/android-app-button";
 import { SiteSearch } from "@/components/search/site-search";
 
 const links = [
@@ -158,11 +158,12 @@ export function Navbar() {
               </>
             )}
             <a
-              href={APK_DOWNLOAD_URL}
-              download
+              href={ANDROID_APP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
               className={cn("mt-2 flex min-h-11 items-center justify-center text-14 text-store-link", focus)}
             >
-              Get the Android app
+              Get it on Google Play
             </a>
           </div>
         </div>

@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * APK download link. Defaults to the same-origin /downloads/motoxplus.apk path,
- * which next.config.mjs rewrites to the file in Cloudflare R2 (bucket
- * motoxplus-assets). Same-origin keeps the <a download> attribute working.
- * Override with NEXT_PUBLIC_APK_DOWNLOAD_URL if the file moves.
+ * Official Google Play Store listing for the MotoXPlus Android app.
+ * Uses a dedicated NEXT_PUBLIC_PLAY_STORE_URL override (ignoring legacy
+ * NEXT_PUBLIC_APK_DOWNLOAD_URL env vars so existing .env files never revert to .apk).
  */
-export const APK_DOWNLOAD_URL =
-  process.env.NEXT_PUBLIC_APK_DOWNLOAD_URL || "/downloads/motoxplus.apk";
+export const ANDROID_APP_URL =
+  process.env.NEXT_PUBLIC_PLAY_STORE_URL ||
+  "https://play.google.com/store/apps/details?id=com.motoxplus.app";
 
 function AndroidIcon({ className }: { className?: string }) {
   return (
@@ -18,19 +18,20 @@ function AndroidIcon({ className }: { className?: string }) {
 }
 
 /**
- * Sitewide floating APK download badge — the WhatsApp button (bottom-right)
+ * Sitewide floating Google Play badge — the WhatsApp button (bottom-right)
  * establishes the fixed-corner-FAB pattern; this mirrors it on the left so
  * neither collides with the other or with product-catalog's centered
  * floating compare bar. Hidden on phones, where a 250px banner would cover
- * a third of the screen on every page; there the APK link lives in the
+ * a third of the screen on every page; there the link lives in the
  * footer and the mobile menu instead.
  */
 export function AndroidAppButton() {
   return (
     <a
-      href={APK_DOWNLOAD_URL}
-      download
-      aria-label="Get the Android App — Download APK for Android"
+      href={ANDROID_APP_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Get it on Google Play — MotoXPlus Android App"
       className="fixed bottom-6 left-6 z-50 hidden items-center bp-md:flex gap-3 rounded-card bg-[#17181A] py-3 pl-3 pr-5 shadow-[var(--elev-3)] transition-[transform,box-shadow] duration-[var(--dur-2)] hover:-translate-y-0.5 hover:shadow-xl active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
     >
       <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-sm bg-[var(--red)]">
@@ -38,10 +39,10 @@ export function AndroidAppButton() {
       </span>
       <span className="flex flex-col items-start leading-tight">
         <span className="font-display text-[13px] font-bold tracking-tight text-white sm:text-sm">
-          Get the Android App
+          Get it on Google Play
         </span>
         <span className="mt-0.5 text-12 text-white/60 sm:text-12">
-          Download APK for Android
+          MotoXPlus Android App
         </span>
       </span>
     </a>

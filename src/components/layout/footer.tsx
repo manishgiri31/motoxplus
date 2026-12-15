@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { APK_DOWNLOAD_URL } from "@/components/ui/android-app-button";
+import { ANDROID_APP_URL } from "@/components/ui/android-app-button";
 
 const socialLinks = [
   {
@@ -122,8 +122,13 @@ export function Footer() {
                 ))}
                 {col.title === "Company" && (
                   <li>
-                    <a href={APK_DOWNLOAD_URL} download className={listLink}>
-                      Android app
+                    <a
+                      href={ANDROID_APP_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={listLink}
+                    >
+                      Get it on Google Play
                     </a>
                   </li>
                 )}
